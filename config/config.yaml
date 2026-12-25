@@ -1,3 +1,37 @@
-# Reference extension configuration file
+# Error Alerts – configuration (tomvondracek/bolt-error-alerts)
+#
+# Copied to config/extensions/tomvondracek-erroralerts.yaml by
+# `bin/console extensions:configure --with-config`; edit it there. A
+# tomvondracek-erroralerts_local.yaml next to it overrides single keys.
+#
+# Emails go through the site's own MAILER_DSN. Check the setup with `bin/console error-alerts:test`.
 
-foo: Bar
+# Master switch.
+enabled: true
+
+# Who gets the emails: one address or a list. Everyone gets their own email. Empty = nobody, and the
+# dashboard shows a notice.
+#   to: admin@example.com
+#   to:
+#     - admin@example.com
+#     - Agency <support@example.com>
+to: []
+
+# Sender. Empty = the one of Bolt's password reset emails (`reset_password_settings/mail_from` in
+# config/bolt/config.yaml). Most mail servers only accept an address of their own domain.
+from: ~
+
+# The subject, in quotes. {title} is the error, {name} the `sitename` and {host} the host of `canonical`
+# in config/bolt/config.yaml. Empty = this one.
+subject: '[Bolt Error for {name}]: {title}'
+
+# Your own Twig template for the email, e.g. '@theme/emails/error.html.twig'. Empty = the one of the
+# extension. If yours fails, the email is sent with that one. See the README.
+template: ~
+
+# Minutes (1–1440) before the same error is sent again. The next email says how often it happened
+# in the meantime.
+repeat_after: 60
+
+# At most this many emails in an hour (1–60), whatever happens.
+max_per_hour: 10

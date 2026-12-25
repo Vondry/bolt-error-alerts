@@ -1,0 +1,1 @@
+tags: { name: Tags, singular_name: Tag, behaves_like: tags }

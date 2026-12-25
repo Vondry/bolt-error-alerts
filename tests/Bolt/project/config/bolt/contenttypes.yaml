@@ -1,0 +1,6 @@
+pages:
+  name: Pages
+  singular_name: Page
+  fields:
+    title: { type: text }
+    slug: { type: slug, uses: title }

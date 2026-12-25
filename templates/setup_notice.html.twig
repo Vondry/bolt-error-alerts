@@ -1,0 +1,14 @@
+{# Dashboard notice of Tomvondracek\ErrorAlerts\Setup\SetupNoticeWidget: alerts can't be sent. #}
+<div class="card mb-4 border-warning">
+    <div class="card-header">
+        <i class="fas fa-bell-slash" aria-hidden="true"></i> Error Alerts
+    </div>
+    <div class="card-body">
+        <p>The emails about errors on this site need your attention:</p>
+        <ul class="mb-0">
+            {% for problem in problems %}
+                <li>{{ problem }}</li>
+            {% endfor %}
+        </ul>
+    </div>
+</div>

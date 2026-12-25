@@ -1,0 +1,2 @@
+main:
+  - { label: Home, link: homepage }

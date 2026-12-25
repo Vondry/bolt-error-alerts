@@ -1,0 +1,84 @@
+# What a new Bolt project has in config/packages/, without what only the backend and the API need.
+framework:
+  secret: test
+  test: true
+  default_locale: '%locale%'
+  translator: { fallbacks: ['en'] }
+  csrf_protection: { enabled: true }
+  handle_all_throwables: true
+  php_errors: { log: true }
+  esi: { enabled: true }
+  fragments: { enabled: true }
+  router: { utf8: true }
+  validation: { email_validation_mode: 'html5' }
+  error_controller: Bolt\Controller\ErrorController::showAction
+  mailer: { dsn: '%env(MAILER_DSN)%' }
+  session:
+    storage_factory_id: session.storage.factory.mock_file
+    cookie_secure: auto
+    cookie_samesite: lax
+
+api_platform:
+  mapping:
+    paths: ['%kernel.project_dir%/vendor/bolt/core/src/Entity']
+  formats:
+    json: ['application/json']
+
+doctrine:
+  dbal:
+    url: '%env(DATABASE_URL)%'
+  orm:
+    naming_strategy: doctrine.orm.naming_strategy.underscore_number_aware
+    auto_mapping: true
+    mappings:
+      Bolt:
+        is_bundle: false
+        type: attribute
+        dir: '%kernel.project_dir%/vendor/bolt/core/src/Entity'
+        prefix: 'Bolt\Entity'
+    dql:
+      string_functions:
+        JSON_EXTRACT: Bolt\Doctrine\Functions\JsonExtract
+        JSON_VALUE: Bolt\Doctrine\Functions\JsonValue
+        JSON_GET_TEXT: Scienta\DoctrineJsonFunctions\Query\AST\Functions\Postgresql\JsonGetText
+        JSON_SEARCH: Scienta\DoctrineJsonFunctions\Query\AST\Functions\Mysql\JsonSearch
+        JSON_UNQUOTE: Bolt\Doctrine\Functions\JsonUnquote
+        CAST: Bolt\Doctrine\Query\Cast
+      numeric_functions:
+        RAND: Bolt\Doctrine\Functions\Rand
+
+security:
+  role_hierarchy:
+    ROLE_ADMIN: [ROLE_EDITOR]
+    ROLE_EDITOR: [ROLE_USER]
+  password_hashers:
+    Bolt\Entity\User: auto
+  providers:
+    database_users:
+      entity: { class: Bolt\Entity\User, property: username }
+  firewalls:
+    main:
+      pattern: ^/
+      user_checker: Bolt\Security\UserChecker
+      custom_authenticators: [Bolt\Security\LoginFormAuthenticator]
+      logout: { path: bolt_logout, target: bolt_login, invalidate_session: false }
+
+symfonycasts_reset_password:
+  request_password_repository: Bolt\Repository\ResetPasswordRequestRepository
+
+translation:
+  locales: '%locales_array%'
+
+twig:
+  form_themes: ['@bolt/form/layout.html.twig', '@bolt/form/fields.html.twig']
+  default_path: '%kernel.project_dir%/vendor/bolt/core/templates'
+  paths:
+    '%kernel.project_dir%/public/theme/%bolt.theme%': theme
+    '%kernel.project_dir%/vendor/bolt/core/templates/': bolt
+  globals:
+    config: '@Bolt\Configuration\Config'
+    defaultLocale: '%locale%'
+
+webpack_encore:
+  output_path: '%kernel.project_dir%/%bolt.public_folder%/assets'
+  strict_mode: false
