@@ -44,9 +44,14 @@ final readonly class Mailbox
      */
     private function numbers(): array
     {
-        preg_match_all('~\d+~', $this->request('', 'SEARCH ALL'), $matches);
+        // Lines such as "* 2 EXISTS" follow when an email arrives at this moment.
+        if (preg_match('~^\* SEARCH([ \d]*)~m', $this->request('', 'SEARCH ALL'), $matches) !== 1) {
+            throw new RuntimeException('The mail server did not answer the search.');
+        }
 
-        return array_map(intval(...), $matches[0]);
+        preg_match_all('~\d+~', $matches[1], $numbers);
+
+        return array_map(intval(...), $numbers[0]);
     }
 
     /**

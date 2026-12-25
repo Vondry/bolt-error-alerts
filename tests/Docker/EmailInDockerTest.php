@@ -25,8 +25,7 @@ final class EmailInDockerTest extends TestCase
         $this->admin = new Mailbox('admin', 'admin-login');
         $this->agency = new Mailbox('agency', 'agency-login');
 
-        self::assertSame(200, $this->request(sprintf('http://%s/api/mail/purge', Compose::address('mail', 8080)), [])[0]);
-        $this->forgetWhatWasSent();
+        $this->startOver();
         [$code, $output] = Compose::onTheWebsite('sh', '-c', ': > var/log/prod.log');
         self::assertSame(0, $code, $output);
     }
@@ -198,7 +197,8 @@ final class EmailInDockerTest extends TestCase
             self::assertSame(0, $code, $output);
         }
 
-        $this->forgetWhatWasSent();
+        // The first email failed, or it is there now: PHP may have looked for the mail server until it was back.
+        $this->startOver();
         $this->visit('/shop/stock');
         self::assertCount(1, $this->admin->waitFor(1));
     }
@@ -249,13 +249,14 @@ final class EmailInDockerTest extends TestCase
     }
 
     /**
-     * Or the errors of the last test would not be sent again for an hour.
+     * With empty inboxes, and errors that were not sent yet: the same one waits for an hour.
      */
-    private function forgetWhatWasSent(): void
+    private function startOver(): void
     {
         $this->waitUntilNothingIsBeingSent();
         [$code, $output] = Compose::onTheWebsite('sh', '-c', 'rm -f var/cache/prod/error_alerts.*.json');
         self::assertSame(0, $code, $output);
+        self::assertSame(200, $this->request(sprintf('http://%s/api/mail/purge', Compose::address('mail', 8080)), [])[0]);
     }
 
     /**
