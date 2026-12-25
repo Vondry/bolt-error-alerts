@@ -1,6 +1,6 @@
 {
     "name": "tomvondracek/bolt-error-alerts",
-    "description": "Bolt CMS extension that emails you when production breaks: uncaught exceptions, PHP fatal errors and failed console commands, sent after the response, without personal data or secrets, and never as a flood.",
+    "description": "Bolt CMS extension that emails you when production breaks: uncaught exceptions, PHP fatal errors and failed console commands, sent after the response, with secrets masked, and never as a flood.",
     "type": "bolt-extension",
     "license": "MIT",
     "keywords": ["bolt", "bolt-extension", "error-monitoring", "alerts", "email", "monolog", "notifications"],
@@ -62,7 +62,13 @@
         }
     },
     "scripts": {
-        "test": "phpunit"
+        "test": "phpunit",
+        "test:docker": [
+            "Composer\\Config::disableProcessTimeout",
+            "docker compose -f tests/Docker/compose.yaml up --build --wait",
+            "phpunit --testsuite docker",
+            "docker compose -f tests/Docker/compose.yaml down"
+        ]
     },
     "minimum-stability": "dev",
     "prefer-stable": true,

@@ -54,6 +54,46 @@ jobs:
 
       - run: vendor/bin/phpunit --colors=always
 
+  # tests/Docker: a real Bolt website breaks, and the email is in the inboxes of a real mail server.
+  docker:
+    name: Website and inbox in Docker
+    runs-on: ubuntu-latest
+    env:
+      PHP_VERSION: 8.4
+      COMPOSE_FILE: tests/Docker/compose.yaml
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: json, mbstring, pdo, curl, pdo_sqlite
+          coverage: none
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Cache Composer dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.COMPOSER_CACHE_DIR }}
+          key: ${{ runner.os }}-${{ env.PHP_VERSION }}-${{ hashFiles('**/composer.json') }}
+
+      - run: composer install --no-progress --no-interaction
+
+      - name: Start the website and the mail server
+        run: docker compose up --build --wait --wait-timeout 180
+        env:
+          COMPOSER_AUTH: '{"github-oauth": {"github.com": "${{ secrets.GITHUB_TOKEN }}"}}'
+
+      - run: vendor/bin/phpunit --colors=always --testsuite docker
+
+      - name: Logs of the containers and the website
+        if: failure()
+        run: |
+          docker compose logs --no-color
+          docker compose exec -T php tail -n 100 var/log/prod.log
+
   # The oldest versions that composer.json allows.
   lowest:
     name: PHPUnit - lowest versions

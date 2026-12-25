@@ -1,0 +1,8 @@
+# Only what Composer installs, and the site of the test.
+*
+!composer.json
+!config
+!src
+!templates
+!tests/Docker/nginx.conf
+!tests/Docker/site

@@ -4,6 +4,7 @@
          bootstrap="vendor/autoload.php"
          colors="true"
          cacheDirectory="var/cache/phpunit"
+         defaultTestSuite="bolt-error-alerts"
          executionOrder="random"
          failOnWarning="true"
          failOnRisky="true"
@@ -14,6 +15,11 @@
     <testsuites>
         <testsuite name="bolt-error-alerts">
             <directory>tests</directory>
+            <exclude>tests/Docker</exclude>
+        </testsuite>
+        <!-- Only with `composer test:docker`: needs the containers of tests/Docker/compose.yaml. -->
+        <testsuite name="docker">
+            <directory>tests/Docker</directory>
         </testsuite>
     </testsuites>
     <source>
