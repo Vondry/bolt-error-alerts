@@ -50,8 +50,8 @@ final readonly class Throttle
     }
 
     /**
-     * Decides which of these errors to send now, and counts them as sent. Nothing else is let through
-     * until succeeded() or failed(), or for PAUSE seconds if the process dies.
+     * Decides which of these errors to send now. Nothing else is let through until succeeded() or failed().
+     * If neither comes, because the process died, the email counts as failed after PAUSE seconds.
      *
      * @param array<string, int> $occurrences fingerprint => how often it happened in this request
      * @param int                $repeatAfter minutes
@@ -61,13 +61,15 @@ final readonly class Throttle
     public function admit(array $occurrences, int $repeatAfter, int $maxPerHour): Admission
     {
         return $this->update(static function (ThrottleState $state, int $now) use ($occurrences, $repeatAfter, $maxPerHour): Admission {
-            // A clock that was wrong for a while must not stop the emails until the time it showed.
-            $isWithin = static fn (int $time, int $seconds): bool => $time > $now - $seconds && $time <= $now;
-            $state->sent = array_values(array_filter($state->sent, static fn (int $time): bool => $isWithin($time, self::HOUR)));
+            $isPaused = self::isPaused($state, $now);
+            $isAfterCrash = $state->sending !== [] && ! $isPaused;
+            if ($isAfterCrash) {
+                self::giveUp($state, $now);
+            }
 
             $due = [];
             foreach ($occurrences as $fingerprint => $count) {
-                if ($isWithin($state->errors[$fingerprint][0] ?? 0, $repeatAfter * 60)) {
+                if (self::isWithin($state->errors[$fingerprint][0] ?? 0, $repeatAfter * 60, $now)) {
                     $state->errors[$fingerprint][1] += $count;
                 } else {
                     $due[$fingerprint] = $state->errors[$fingerprint][1] ?? 0;
@@ -78,27 +80,32 @@ final readonly class Throttle
                 return new Admission();
             }
 
-            $isPaused = $state->pausedUntil > $now && $state->pausedUntil <= $now + self::PAUSE;
+            $state->sent = array_values(array_filter($state->sent, static fn (int $time): bool => self::isWithin($time, self::HOUR, $now)));
             if ($isPaused || count($state->sent) >= $maxPerHour) {
                 ++$state->heldBack;
+                foreach (array_keys($due) as $fingerprint) {
+                    self::remember($state, $fingerprint, $occurrences[$fingerprint], $now);
+                }
 
                 return new Admission();
             }
 
             $state->sent[] = $now;
-            $isLast = count($state->sent) >= $maxPerHour;
-            $admission = new Admission($due, $state->heldBack, $isLast ? $state->sent[0] + self::HOUR : null);
-
-            $state->heldBack = 0;
             $state->pausedUntil = $now + self::PAUSE;
-            foreach (array_keys($due) as $fingerprint) {
+            foreach ($due as $fingerprint => $heldBack) {
+                $state->sending[$fingerprint] = $heldBack + $occurrences[$fingerprint];
                 // To the end: the first ones are forgotten first.
                 unset($state->errors[$fingerprint]);
                 $state->errors[$fingerprint] = [$now, 0];
             }
-            $state->errors = array_slice(array_filter($state->errors, static fn (array $error): bool => $isWithin($error[0], self::DAY)), -self::MAX_ERRORS);
+            self::forget($state, $now);
 
-            return $admission;
+            return new Admission(
+                $due,
+                $state->heldBack,
+                count($state->sent) >= $maxPerHour ? $state->sent[0] + self::HOUR : null,
+                $isAfterCrash
+            );
         });
     }
 
@@ -107,31 +114,41 @@ final readonly class Throttle
      *
      * @throws RuntimeException when the state can't be kept
      */
-    public function succeeded(): void
+    public function succeeded(Admission $admission = new Admission()): void
     {
-        $this->update(static function (ThrottleState $state): void {
+        $this->update(static function (ThrottleState $state) use ($admission): void {
+            $state->sending = [];
+            $state->heldBack = max(0, $state->heldBack - $admission->heldBack);
             $state->pausedUntil = 0;
             $state->failedAt = 0;
         });
     }
 
     /**
-     * The email of this admission didn't go out.
+     * The email that was let through didn't go out.
      *
      * @param bool $pause the mail server doesn't work: its errors are due again, after a pause. False when
      *                    it refused this email: others may pass, and this one would be refused again.
      *
      * @throws RuntimeException when the state can't be kept
      */
-    public function failed(Admission $admission, bool $pause = true): void
+    public function failed(bool $pause = true): void
     {
-        $this->update(static function (ThrottleState $state, int $now) use ($admission, $pause): void {
-            $state->pausedUntil = $pause ? $now + self::PAUSE : 0;
-            $state->failedAt = $now;
-            $state->heldBack += $admission->heldBack + 1;
-            foreach ($pause ? $admission->due : [] as $fingerprint => $heldBack) {
-                $state->errors[$fingerprint] = [0, $heldBack + 1];
+        $this->update(static function (ThrottleState $state, int $now) use ($pause): void {
+            if ($pause) {
+                self::giveUp($state, $now);
+                $state->pausedUntil = $now + self::PAUSE;
+
+                return;
             }
+
+            foreach ($state->sending as $fingerprint => $count) {
+                $state->errors[$fingerprint] = [$now, ($state->errors[$fingerprint][1] ?? 0) + $count];
+            }
+            $state->sending = [];
+            $state->pausedUntil = 0;
+            $state->failedAt = $now;
+            ++$state->heldBack;
         });
     }
 
@@ -142,12 +159,63 @@ final readonly class Throttle
      */
     public function hasFailed(): bool
     {
-        return $this->update(static fn (ThrottleState $state, int $now): bool => $state->failedAt > $now - self::DAY && $state->failedAt <= $now);
+        return $this->update(static fn (ThrottleState $state, int $now): bool => self::isWithin($state->failedAt, self::DAY, $now)
+            || ($state->sending !== [] && ! self::isPaused($state, $now)));
     }
 
     public function file(): string
     {
-        return sprintf('%s/error_alerts.%d.json', $this->cacheDir, function_exists('posix_geteuid') ? posix_geteuid() : 0);
+        // Without the posix extension, at least apart from the cron jobs of root.
+        return sprintf('%s/error_alerts.%s.json', $this->cacheDir, function_exists('posix_geteuid') ? posix_geteuid() : PHP_SAPI);
+    }
+
+    /**
+     * Its errors are due again.
+     */
+    private static function giveUp(ThrottleState $state, int $now): void
+    {
+        foreach ($state->sending as $fingerprint => $count) {
+            self::remember($state, $fingerprint, $count, $now);
+        }
+
+        $state->sending = [];
+        $state->failedAt = $now;
+        ++$state->heldBack;
+    }
+
+    /**
+     * Counts an error that was not sent. In front of the others, so it never crowds out one that was.
+     */
+    private static function remember(ThrottleState $state, string $fingerprint, int $count, int $now): void
+    {
+        $count += $state->errors[$fingerprint][1] ?? 0;
+        unset($state->errors[$fingerprint]);
+        $state->errors = [
+            $fingerprint => [0, $count],
+            ...$state->errors,
+        ];
+        self::forget($state, $now);
+    }
+
+    private static function forget(ThrottleState $state, int $now): void
+    {
+        $state->errors = array_slice(
+            array_filter($state->errors, static fn (array $error): bool => $error[0] === 0 || self::isWithin($error[0], self::DAY, $now)),
+            -self::MAX_ERRORS
+        );
+    }
+
+    private static function isPaused(ThrottleState $state, int $now): bool
+    {
+        return $state->pausedUntil > $now && $state->pausedUntil <= $now + self::PAUSE;
+    }
+
+    /**
+     * A clock that was wrong for a while must not stop the emails until the time it showed.
+     */
+    private static function isWithin(int $time, int $seconds, int $now): bool
+    {
+        return $time > $now - $seconds && $time <= $now;
     }
 
     /**
@@ -165,6 +233,11 @@ final readonly class Throttle
         }
 
         try {
+            if (((fstat($file)['mode'] ?? 0) & 0o077) !== 0) {
+                // Whoever can read it can lock it, on a shared server.
+                @chmod($this->file(), 0o600);
+            }
+
             $this->lock($file);
             $state = ThrottleState::fromJson((string) stream_get_contents($file, self::SIZE));
             $result = $change($state, $this->clock->now()->getTimestamp());

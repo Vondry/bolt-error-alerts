@@ -10,7 +10,6 @@ use Monolog\Handler\TestHandler;
 use Monolog\Logger;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
-use Symfony\Component\ErrorHandler\Error\OutOfMemoryError;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Tomvondracek\ErrorAlerts\Alert\AlertFactory;
 use Tomvondracek\ErrorAlerts\Alert\PendingAlerts;
@@ -79,22 +78,16 @@ final class AlertHandlerTest extends TestCase
         self::assertSame(1, mb_substr_count($log, 'Error Alerts'));
     }
 
-    public function testMakesRoomWhenTheMemoryIsUsedUp(): void
+    /**
+     * Collecting an alert needs memory too. A page that got by without it must still do so.
+     */
+    public function testMakesRoomWhenTheMemoryIsNearlyUsedUp(): void
     {
         $before = (string) ini_get('memory_limit');
-        // With opcache.preload, nothing asks the autoloader for it.
-        self::assertTrue(class_exists(OutOfMemoryError::class));
         ini_set('memory_limit', (string) (memory_get_usage(true) + 4 * 1024 * 1024));
 
         try {
-            (new Logger('app', [$this->handler($this->factory(...))]))->critical('Fatal error', [
-                'exception' => new OutOfMemoryError('Allowed memory size exhausted', 0, [
-                    'type' => E_ERROR,
-                    'message' => '',
-                    'file' => __FILE__,
-                    'line' => 1,
-                ]),
-            ]);
+            (new Logger('app', [$this->handler($this->factory(...))]))->critical('Only this message');
 
             self::assertGreaterThan(memory_get_usage(true) + 30 * 1024 * 1024, (int) ini_get('memory_limit'));
         } finally {

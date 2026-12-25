@@ -43,7 +43,8 @@ final class OutOfMemory
         $needed = memory_get_usage(true) + self::EXTRA_MEMORY;
         // One big allocation fails long before the limit: never lower it. -1 is no limit.
         if ($limit > 0 && $limit < $needed) {
-            ini_set('memory_limit', (string) $needed);
+            // Fails when the server fixes the limit (php_admin_value), and warns above PHP 8.5's max_memory_limit.
+            @ini_set('memory_limit', (string) $needed);
         }
     }
 }

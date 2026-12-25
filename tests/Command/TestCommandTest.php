@@ -14,7 +14,6 @@ use Symfony\Component\Mailer\Exception\TransportException;
 use Tomvondracek\ErrorAlerts\Alert\Scrubber;
 use Tomvondracek\ErrorAlerts\AlertsConfigLoader;
 use Tomvondracek\ErrorAlerts\Command\TestCommand;
-use Tomvondracek\ErrorAlerts\Delivery\Admission;
 use Tomvondracek\ErrorAlerts\Delivery\AlertMailer;
 use Tomvondracek\ErrorAlerts\Delivery\Throttle;
 use Tomvondracek\ErrorAlerts\Setup\SetupStatus;
@@ -73,7 +72,7 @@ final class TestCommandTest extends TestCase
         self::assertStringContainsString('Failed: password=***', $tester->getDisplay(true));
 
         $throttle = new Throttle($this->dir, new MockClock());
-        $throttle->failed(new Admission());
+        $throttle->failed();
         self::assertTrue($throttle->hasFailed());
         $this->execute("to: a@example.com\nfrom: site@example.com\n", 'prod', new RecordingMailer());
         self::assertFalse($throttle->hasFailed());

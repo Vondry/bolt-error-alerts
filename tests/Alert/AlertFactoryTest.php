@@ -5,11 +5,16 @@ declare(strict_types=1);
 namespace Tomvondracek\ErrorAlerts\Tests\Alert;
 
 use DateTimeImmutable;
+use Doctrine\DBAL\Driver\PDO\Exception as DriverException;
+use Doctrine\DBAL\Exception\ConnectionException;
+use Exception;
 use LogicException;
 use Monolog\Level;
 use Monolog\LogRecord;
+use PDOException;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
 use RuntimeException;
 use Symfony\Component\Console\Exception\CommandNotFoundException;
 use Symfony\Component\Console\Exception\InvalidOptionException;
@@ -120,7 +125,7 @@ final class AlertFactoryTest extends TestCase
             $exception = new RuntimeException((string) $i, 0, $exception);
         }
 
-        self::assertSame(5, mb_substr_count($this->create('Uncaught', [
+        self::assertSame(3, mb_substr_count($this->create('Uncaught', [
             'exception' => $exception,
         ])->toText(), 'Caused by'));
     }
@@ -343,11 +348,47 @@ final class AlertFactoryTest extends TestCase
     }
 
     /**
+     * Without code of the site in between, as in most of Bolt: the package that called the one that failed.
+     */
+    public function testFingerprintDependsOnWhichLibraryCalledAnother(): void
+    {
+        $root = dirname(__DIR__, 2);
+        $entry = [
+            'file' => $root . '/public/index.php',
+            'line' => 9,
+            'function' => 'handle',
+        ];
+        $fingerprint = function (Exception $exception, string ...$files) use ($root, $entry): ?string {
+            (new ReflectionProperty(Exception::class, 'file'))->setValue($exception, $root . '/vendor/doctrine/dbal/src/Connection.php');
+            (new ReflectionProperty(Exception::class, 'line'))->setValue($exception, 5);
+            (new ReflectionProperty(Exception::class, 'trace'))->setValue($exception, [...array_map(static fn (string $file): array => [
+                'file' => $root . '/' . $file,
+                'line' => 7,
+                'function' => 'query',
+            ], array_values($files)), $entry]);
+
+            return $this->tryCreate($exception)?->fingerprint;
+        };
+
+        $shop = $fingerprint(new RuntimeException('SQL'), 'vendor/doctrine/orm/src/Query.php', 'vendor/acme/shop/Orders.php');
+        self::assertSame($shop, $fingerprint(new RuntimeException('SQL'), 'vendor/doctrine/orm/src/Query.php', 'vendor/acme/shop/Orders.php'));
+        self::assertNotSame($shop, $fingerprint(new RuntimeException('SQL'), 'vendor/doctrine/orm/src/Query.php', 'vendor/bolt/core/src/Login.php'));
+        self::assertNotSame($shop, $fingerprint(new RuntimeException('SQL'), 'vendor/doctrine/orm/src/Query.php', 'vendor/acme/shop/Orders.php', 'src/Shop.php'), 'the own code counts most');
+
+        $down = new ConnectionException(DriverException::new(new PDOException('Connection refused')), null);
+        self::assertSame(
+            $fingerprint($down, 'vendor/acme/shop/Orders.php'),
+            $fingerprint($down, 'vendor/bolt/core/src/Login.php'),
+            'a database that is down is one problem'
+        );
+    }
+
+    /**
      * For an email that says less.
      */
     public function testOriginHasNoValues(): void
     {
-        self::assertSame('shop.CRITICAL: Order {order} is lost', $this->create('Order {order} is lost', [
+        self::assertSame('Log message in shop.CRITICAL', $this->create('Order {order} is lost', [
             'order' => 'CHEAP-PILLS',
         ], 'shop')->origin);
         self::assertStringStartsWith('RuntimeException in tests/', $this->create('Uncaught', [

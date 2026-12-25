@@ -118,14 +118,14 @@ final class AlertMailerTest extends TestCase
             'to' => ['admin@example.com', 'boss@example.com'],
             'from' => 'site@example.com',
         ]), [
-            'a' => new Alert('a', 'Order CHEAP-PILLS is lost', 'shop.CRITICAL: Order {order} is lost', 'Order CHEAP-PILLS is lost'),
+            'a' => new Alert('a', 'Order CHEAP-PILLS is lost', 'Log message in shop.CRITICAL', 'Order CHEAP-PILLS is lost'),
         ], new Admission());
 
         self::assertSame([], $failures);
         self::assertCount(2, $mailer->emails);
-        self::assertSame('[Bolt Error for Bolt site]: shop.CRITICAL: Order {order} is lost', $mailer->emails[0]->getSubject());
+        self::assertSame('[Bolt Error for Bolt site]: Log message in shop.CRITICAL', $mailer->emails[0]->getSubject());
         $text = (string) $mailer->emails[0]->getTextBody();
-        self::assertStringContainsString("\n\nshop.CRITICAL: Order {order} is lost\n\n", $text);
+        self::assertStringContainsString("\n\nLog message in shop.CRITICAL\n\n", $text);
         self::assertStringContainsString('The mail server refused the email with the details.', $text);
     }
 

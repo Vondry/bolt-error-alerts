@@ -30,6 +30,9 @@ final class RecordingMailer implements MailerInterface
     /** `default_socket_timeout` while sending. */
     public string|false $timeout = false;
 
+    /** `max_execution_time` while sending. */
+    public string|false $timeLimit = false;
+
     public function __construct(
         public ?Throwable $failure = null,
         private readonly ?MockClock $clock = null,
@@ -39,6 +42,7 @@ final class RecordingMailer implements MailerInterface
     public function send(RawMessage $message, ?Envelope $envelope = null): void
     {
         $this->timeout = ini_get('default_socket_timeout');
+        $this->timeLimit = ini_get('max_execution_time');
         if ($this->failure instanceof Throwable) {
             throw $this->failure;
         }

@@ -57,6 +57,11 @@ final readonly class FailingController implements FrontendZoneInterface
 
     private function exit(): never
     {
+        // PHP keeps it locked until the process ends.
+        session_start([
+            'use_cookies' => false,
+            'cache_limiter' => '',
+        ]);
         $this->logger->critical('Gone without a goodbye');
 
         exit('Gone');

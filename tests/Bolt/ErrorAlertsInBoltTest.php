@@ -124,6 +124,33 @@ final class ErrorAlertsInBoltTest extends TestCase
         self::assertStringContainsString(sprintf('The email template "%s" fails', $template), html_entity_decode($this->dashboard()));
     }
 
+    /**
+     * The process dies while it writes the email. That must neither lose the alert nor happen forever.
+     */
+    public function testATemplateThatUsesUpTheMemory(): void
+    {
+        $this->configure(self::CONFIG . "template: '@theme/emails/greedy.html.twig'\n");
+        self::assertStringNotContainsString('need your attention', $this->dashboard(), 'the dashboard does not render it');
+
+        $page = $this->runProcesses(['/fail/exception', '-d', 'memory_limit=96M'])['/fail/exception'][1];
+        self::assertStringContainsString('500 :: Internal Server Error', $page);
+        self::assertSame([], $this->emails());
+
+        // Eleven minutes later.
+        $file = $this->files('/var/cache/prod/error_alerts.*')[0];
+        $state = json_decode((string) file_get_contents($file), true);
+        self::assertIsArray($state);
+        self::assertIsInt($state['paused_until']);
+        $state['paused_until'] -= 660;
+        file_put_contents($file, json_encode($state));
+        self::assertStringContainsString('The last email could not be sent.', $this->dashboard());
+        $this->runProcesses(['/fail/exception', '-d', 'memory_limit=96M']);
+
+        $email = $this->email();
+        self::assertStringContainsString('Sent by bolt-error-alerts', (string) $email->getHtmlBody());
+        self::assertStringContainsString('Happened 1 time more since the last email about it.', (string) $email->getTextBody());
+    }
+
     #[TestWith(['/fail/nothing', 200])]
     #[TestWith(['/fail/forbidden', 403])]
     #[TestWith(['/fail/bad-request', 400])]

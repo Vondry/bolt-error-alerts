@@ -169,7 +169,8 @@ final class AlertSenderTest extends TestCase
             $this->pending->add(new Alert('a', 'A', 'A', ''));
             $this->flush();
 
-            self::assertSame('30', ini_get('max_execution_time'));
+            self::assertSame('30', $this->mailer->timeLimit);
+            self::assertSame('5', ini_get('max_execution_time'));
         } finally {
             ini_set('max_execution_time', $before);
         }
@@ -182,6 +183,7 @@ final class AlertSenderTest extends TestCase
         $this->pending->add(new Alert('a', 'A', 'A', ''));
         $this->flush();
 
+        self::assertSame('30', $this->mailer->timeLimit, 'a template may never end');
         self::assertSame('0', ini_get('max_execution_time'));
     }
 

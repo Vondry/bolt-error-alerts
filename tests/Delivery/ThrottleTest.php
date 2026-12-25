@@ -96,7 +96,7 @@ final class ThrottleTest extends TestCase
         // An hour after the first one.
         $this->clock->modify('+30 minutes');
         self::assertEquals(new Admission([
-            'd' => 0,
+            'd' => 1,
         ], 2, $this->clock->now()->getTimestamp() + 600), $this->admit([
             'd' => 1,
         ], maxPerHour: 3));
@@ -114,15 +114,15 @@ final class ThrottleTest extends TestCase
             'a' => 2,
         ]);
         $this->clock->modify('+1 hour');
-        $admission = $this->admit([
+        $admission = $this->throttle->admit([
             'a' => 1,
-        ]);
+        ], 60, 10);
         self::assertSame([
             'a' => 2,
         ], $admission->due);
         self::assertFalse($this->throttle->hasFailed());
 
-        $this->throttle->failed($admission);
+        $this->throttle->failed();
 
         self::assertTrue($this->throttle->hasFailed());
         self::assertSame([], $this->admit([
@@ -154,7 +154,7 @@ final class ThrottleTest extends TestCase
 
         $this->throttle->succeeded();
         self::assertEquals(new Admission([
-            'b' => 0,
+            'b' => 1,
         ], 1), $this->throttle->admit($b, 60, 10));
 
         // That process died.
@@ -187,13 +187,96 @@ final class ThrottleTest extends TestCase
         ])->due);
     }
 
+    /**
+     * PHP-FPM was reloaded, or a template used up the memory, while an email was being sent.
+     */
+    public function testAnEmailOfAProcessThatDiedCountsAsFailed(): void
+    {
+        self::assertFalse($this->throttle->admit([
+            'a' => 40,
+        ], 60, 10)->isAfterCrash);
+
+        $this->clock->modify('+5 minutes');
+        self::assertFalse($this->throttle->hasFailed(), 'it may still be on its way');
+        self::assertSame([], $this->throttle->admit([
+            'a' => 2,
+        ], 60, 10)->due);
+
+        $this->clock->modify('+5 minutes');
+        self::assertTrue($this->throttle->hasFailed());
+        self::assertEquals(new Admission([
+            'a' => 42,
+        ], 1, null, true), $admission = $this->throttle->admit([
+            'a' => 1,
+        ], 60, 10));
+
+        $this->throttle->succeeded($admission);
+        self::assertFalse($this->throttle->hasFailed());
+        $this->clock->modify('+61 minutes');
+        self::assertEquals(new Admission([
+            'a' => 0,
+        ]), $this->admit([
+            'a' => 1,
+        ]));
+    }
+
+    /**
+     * Also with emails about other errors in between, and also when it could never be sent.
+     */
+    public function testNothingThatWasHeldBackIsForgotten(): void
+    {
+        $this->throttle->admit([
+            'a' => 40,
+        ], 60, 10);
+        $this->throttle->failed();
+        $this->throttle->admit([
+            'a' => 2,
+            'b' => 3,
+        ], 60, 10);
+        $this->clock->modify('+10 minutes');
+        self::assertSame([
+            'c' => 0,
+        ], $this->admit([
+            'c' => 1,
+        ])->due);
+
+        self::assertSame([
+            'a' => 42,
+            'b' => 3,
+        ], $this->admit([
+            'a' => 1,
+            'b' => 1,
+        ])->due);
+    }
+
+    /**
+     * Whoever can read the file can lock it.
+     */
+    public function testTheFileIsPrivate(): void
+    {
+        file_put_contents($this->throttle->file(), '');
+        chmod($this->throttle->file(), 0o644);
+
+        $this->throttle->hasFailed();
+
+        clearstatcache();
+        self::assertSame(0o600, fileperms($this->throttle->file()) & 0o777);
+    }
+
+    public function testWithoutThePosixExtensionTheFileIsNotTheOneOfTheCronJobs(): void
+    {
+        $code = sprintf('require %s; echo basename((new %s("/x", new %s()))->file());', var_export(dirname(__DIR__, 2) . '/vendor/autoload.php', true), Throttle::class, MockClock::class);
+
+        self::assertSame('error_alerts.cli.json', shell_exec(escapeshellarg(PHP_BINARY) . ' -d display_errors=0 -d disable_functions=posix_geteuid -r ' . escapeshellarg($code)));
+    }
+
     public function testARefusedEmailIsNoReasonToPause(): void
     {
         $admission = $this->throttle->admit([
             'a' => 1,
         ], 60, 10);
 
-        $this->throttle->failed($admission, false);
+        $this->throttle->failed(false);
 
         self::assertTrue($this->throttle->hasFailed());
         self::assertSame([], $this->admit([
@@ -209,7 +292,7 @@ final class ThrottleTest extends TestCase
 
     public function testAFailureIsOldNewsAfterADay(): void
     {
-        $this->throttle->failed(new Admission());
+        $this->throttle->failed();
         $this->clock->modify('+23 hours');
         self::assertTrue($this->throttle->hasFailed());
 
@@ -404,7 +487,7 @@ final class ThrottleTest extends TestCase
     {
         $admission = $this->throttle->admit($occurrences, $repeatAfter, $maxPerHour);
         if ($admission->due !== []) {
-            $this->throttle->succeeded();
+            $this->throttle->succeeded($admission);
         }
 
         return $admission;

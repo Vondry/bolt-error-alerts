@@ -10,7 +10,6 @@ use RuntimeException;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Filesystem\Filesystem;
 use Tomvondracek\ErrorAlerts\AlertsConfigLoader;
-use Tomvondracek\ErrorAlerts\Delivery\Admission;
 use Tomvondracek\ErrorAlerts\Delivery\AlertMailer;
 use Tomvondracek\ErrorAlerts\Delivery\Throttle;
 use Tomvondracek\ErrorAlerts\Setup\SetupStatus;
@@ -95,7 +94,7 @@ final class SetupStatusTest extends TestCase
     public function testLastEmailFailed(): void
     {
         $this->throttle()
-            ->failed(new Admission());
+            ->failed();
 
         self::assertSame(['The last email could not be sent. Run `bin/console error-alerts:test` on the server to see why.'], $this->problems());
     }
@@ -106,7 +105,7 @@ final class SetupStatusTest extends TestCase
     public function testNoMailer(): void
     {
         $this->throttle()
-            ->failed(new Admission());
+            ->failed();
 
         self::assertSame(
             ['MAILER_DSN is missing or invalid. Set it in .env.local on the server.'],

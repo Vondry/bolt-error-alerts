@@ -26,7 +26,7 @@ final class ScrubberTest extends TestCase
         yield 'DSN with special characters in the password' => ['mysql://web:a@b/c+d,e@127.0.0.1/db failed', 'mysql://***@127.0.0.1/db failed'];
         yield 'DSN with an address as the user' => ['smtp://info@example.com:x@smtp.example.com', 'smtp://***@smtp.example.com'];
         yield 'query string' => ['GET https://api.example.com/v1?user=1&sig=abc returned 500', 'GET https://api.example.com/v1?*** returned 500'];
-        yield 'authorization header' => ['Sent Authorization: Bearer abc.def-ghi_jkl', 'Sent Authorization: *** ***'];
+        yield 'authorization header' => ['Sent Authorization: Bearer abc.def-ghi_jkl', 'Sent Authorization: ***'];
         yield 'bearer token' => ['with Bearer abc.def-ghi_jkl', 'with Bearer ***'];
         yield 'parameter' => ['password=hunter2&next=1', 'password=***&next=1'];
         yield 'environment variable' => ['MAILER_PASSWORD: hunter2 is wrong', 'MAILER_PASSWORD: *** is wrong'];
@@ -39,11 +39,24 @@ final class ScrubberTest extends TestCase
         yield 'key of Google' => ['Key AIza' . str_repeat('a-', 17) . 'a failed', 'Key *** failed'];
         yield 'JSON' => ['{"api_key": "a \"b\" c", "id": 5}', '{"api_key": ***, "id": 5}'];
         yield 'PHP array' => ["['client_secret' => 'a b c', 'id' => 5]", "['client_secret' => ***, 'id' => 5]"];
+        yield 'encoded email address' => ['GET https://api.example.com/users/jan.novak%40example.com', 'GET https://api.example.com/users/***@***'];
+        yield 'authorization with another scheme' => ['Authorization: Token abc123def', 'Authorization: ***'];
+        yield 'digest authorization' => ['Authorization: Digest username="jan", response="abc"', 'Authorization: ***'];
+        yield 'JSON in JSON' => ['{\"password\":\"hunter2\",\"id\":5}', '{\"password\":***,\"id\":5}'];
+        yield 'command line' => ['app:import --password hunter2 --force', 'app:import --password *** --force'];
+        yield 'quoted command line' => ["The command \"'mysql' '--password' 'hunter2'\" failed", "The command \"'mysql' '--password' ***\" failed"];
+        yield 'mysqldump' => ['mysqldump -u root -phunter2 shop', 'mysqldump -u root -p*** shop'];
+        yield 'curl' => ['curl -u admin:hunter2 https://example.com', 'curl -u admin:*** https://example.com'];
+        yield 'separators in a password' => ['(password=hunt,er;)2) next', '(password=***) next'];
+        yield 'token with dashes' => ['/invite/aB3-dE6_gH9-jK2_mN5-pQ8_sT1-vW4_yZ', '/invite/***'];
+        yield 'duplicate entry' => ["Duplicate entry 'Jan Novak-1985-04-12' for key 'name'", "Duplicate entry '***' for key 'name'"];
+        yield 'duplicate key of PostgreSQL' => ['Key (name)=(Jan (jr.) Novak) already exists.', 'Key (name)=(***) already exists.'];
+        yield 'card number' => ['Card 4111 1111 1111 1111 was declined', 'Card *** was declined'];
         yield 'JSON Web Token' => ['Invalid eyJhbGciOi.eyJzdWIi.SflKxw', 'Invalid ***'];
         yield 'key with a known prefix' => ['Key sk-ant-api03-abcdefghij is invalid', 'Key *** is invalid'];
         yield 'hash' => ['Session 5f4dcc3b5aa765d61d8327deb882cf99 expired', 'Session *** expired'];
         yield 'token of a password reset' => ['/reset/ZxNdUIyLT8zxpUIFTrvhpZ7vDMLeZ1ajvSdtMKYy', '/reset/***'];
-        yield 'email address' => ["Duplicate entry 'jan.novak+x@mail.example.com' for key", "Duplicate entry '***@***' for key"];
+        yield 'email address' => ['No answer from jan.novak+x@mail.example.com.', 'No answer from ***@***.'];
     }
 
     /**
@@ -52,7 +65,10 @@ final class ScrubberTest extends TestCase
     #[TestWith(['Call to undefined method App\Security\Token::getFoo()'])]
     #[TestWith(['Call to a member function getValue() on null'])]
     #[TestWith(['3 tests passed: compass=north, passenger: Jan'])]
-    #[TestWith(["SQLSTATE[HY000] [1045] Access denied for user 'web'@'localhost'"])]
+    #[TestWith(["SQLSTATE[HY000] [1045] Access denied for user 'web'@'localhost' (using password: YES)"])]
+    #[TestWith(['Option "--token" does not exist.'])]
+    #[TestWith(['/cs/clanky/jak-jsme-v-roce-2026-stavili-novou-halu-pro-minibagry'])]
+    #[TestWith(['Order 1532 of 2026-12-25 14:32:07 failed after 30001 ms on 127.0.0.1:3306'])]
     #[TestWith(['Unexpected token "punctuation" of value "}" in "page.twig" at line 5.'])]
     #[TestWith(['Variable "record" does not exist in "a-long-name-of-a-template-without-digits.twig".'])]
     #[TestWith(['Příliš žluťoučký kůň: ?string given'])]
@@ -111,6 +127,12 @@ final class ScrubberTest extends TestCase
     #[TestWith(['token="\\'])]
     #[TestWith(['eyJa.'])]
     #[TestWith(['Basic '])]
+    #[TestWith(['password=)'])]
+    #[TestWith(["Duplicate entry '"])]
+    #[TestWith(['Key (a)=('])]
+    #[TestWith(['mysql a '])]
+    #[TestWith(['4-'])]
+    #[TestWith(['a%40'])]
     public function testIsFastWithAnyText(string $part): void
     {
         $start = hrtime(true);

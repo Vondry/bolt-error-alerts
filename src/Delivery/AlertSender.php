@@ -16,7 +16,8 @@ use Tomvondracek\ErrorAlerts\Log\ErrorLog;
 final readonly class AlertSender
 {
     /**
-     * Seconds a request may still take when it ran into max_execution_time, which is an error too.
+     * Seconds, also for a request that ran into max_execution_time, which is an error too, and for a command,
+     * which has no limit: a project's template may never end.
      */
     private const TIME_LIMIT = 30;
 
@@ -34,6 +35,7 @@ final readonly class AlertSender
     public function flush(): void
     {
         $alerts = $this->pending->drain();
+        $omitted = $this->pending->takeOmitted();
         $config = $this->configLoader->load();
         if (! $config->enabled || $config->to === []) {
             return;
@@ -46,17 +48,21 @@ final readonly class AlertSender
             return;
         }
 
-        $this->letTheVisitorGo();
+        self::letTheVisitorGo();
+        $timeLimit = (int) ini_get('max_execution_time');
+        self::limitTime(self::TIME_LIMIT);
 
         try {
-            $failures = $this->mailer->send($config, $due, $admission);
+            $failures = $this->mailer->send($config, $due, $admission, $omitted);
         } catch (Throwable $exception) {
-            $this->throttle->failed($admission, ! AlertMailer::isRefusal($exception));
+            $this->throttle->failed(! AlertMailer::isRefusal($exception));
 
             throw $exception;
+        } finally {
+            self::limitTime($timeLimit);
         }
 
-        $this->throttle->succeeded();
+        $this->throttle->succeeded($admission);
         foreach ($failures as $recipient => $failure) {
             ErrorLog::write('could not send an email to ' . $recipient, $failure);
         }
@@ -65,17 +71,25 @@ final readonly class AlertSender
     /**
      * From here on it may take a while.
      */
-    private function letTheVisitorGo(): void
+    private static function letTheVisitorGo(): void
     {
+        // Their next page would wait for the session of this one.
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+
         // Symfony has done this for a normal page, but not after exit() or a fatal error.
         if (function_exists('fastcgi_finish_request')) {
             fastcgi_finish_request();
         } elseif (function_exists('litespeed_finish_request')) {
             litespeed_finish_request();
         }
+    }
 
-        if ((int) ini_get('max_execution_time') > 0 && function_exists('set_time_limit')) {
-            set_time_limit(self::TIME_LIMIT);
+    private static function limitTime(int $seconds): void
+    {
+        if (function_exists('set_time_limit')) {
+            set_time_limit($seconds);
         }
     }
 }

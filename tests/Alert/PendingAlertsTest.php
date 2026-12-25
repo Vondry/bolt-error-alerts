@@ -36,5 +36,32 @@ final class PendingAlertsTest extends TestCase
         }
 
         self::assertCount(PendingAlerts::MAX, $pending->drain());
+        self::assertSame(1000 - PendingAlerts::MAX, $pending->takeOmitted());
+        self::assertSame(0, $pending->takeOmitted());
+    }
+
+    /**
+     * It comes last, when the import has logged a lot already.
+     */
+    public function testTheExceptionIsNotTheOneThatIsLeftOut(): void
+    {
+        $pending = new PendingAlerts();
+        for ($i = 0; $i < PendingAlerts::MAX; ++$i) {
+            $pending->add(new Alert('log' . $i, '', '', ''));
+        }
+        $pending->add(new Alert('exception', '', '', '', 'RuntimeException'));
+
+        self::assertSame(['log0', 'log1', 'log2', 'log3', 'exception'], array_keys($pending->drain()));
+        self::assertSame(1, $pending->takeOmitted());
+    }
+
+    public function testExceptionsDoNotReplaceEachOther(): void
+    {
+        $pending = new PendingAlerts();
+        for ($i = 0; $i <= PendingAlerts::MAX; ++$i) {
+            $pending->add(new Alert('e' . $i, '', '', '', 'RuntimeException'));
+        }
+
+        self::assertSame(['e0', 'e1', 'e2', 'e3', 'e4'], array_keys($pending->drain()));
     }
 }

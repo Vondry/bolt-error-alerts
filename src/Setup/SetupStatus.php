@@ -62,7 +62,8 @@ final readonly class SetupStatus
             }
 
             try {
-                $this->emails->checkTemplate($config);
+                // Without rendering it: that could take the dashboard down.
+                $this->emails->checkTemplate($config, false);
             } catch (Throwable) {
                 $problems[] = sprintf('The email template "%s" fails, so the emails have the default one. Run `bin/console error-alerts:test` on the server to see why.', $config->template);
             }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tomvondracek\ErrorAlerts\Alert;
 
+use Doctrine\DBAL\Exception\ConnectionException;
 use Monolog\LogRecord;
 use Monolog\Processor\PsrLogMessageProcessor;
 use Symfony\Component\Console\Exception\ExceptionInterface as ConsoleException;
@@ -23,7 +24,7 @@ use Tomvondracek\ErrorAlerts\BoltSettings;
 final readonly class AlertFactory
 {
     private const MAX_FRAMES = 15;
-    private const MAX_CAUSES = 5;
+    private const MAX_CAUSES = 3;
 
     public function __construct(
         private RequestStack $requestStack,
@@ -47,8 +48,8 @@ final readonly class AlertFactory
             return new Alert(
                 self::fingerprint($record->channel, $record->message),
                 mb_strimwidth($message, 0, 120, '…'),
-                // With its placeholders, not the values.
-                $level . ': ' . $this->scrub($record->message, 120),
+                // Not even the message: a visitor's text may have been put into it without a placeholder.
+                'Log message in ' . $level,
                 $message === '' ? '(no message)' : $message,
                 facts: $this->facts($record, null)
             );
@@ -194,20 +195,45 @@ final readonly class AlertFactory
     }
 
     /**
-     * Where the site's own code led to the error. Libraries throw many errors from the same line: without
-     * this, one failed SQL query would hide all the others.
+     * Who called the code that failed: the site itself, or else the first one of another vendor. Libraries
+     * throw many errors from the same line: without this, one failed SQL query would hide all the others.
      */
     private function caller(Throwable $exception): string
     {
+        // A database that is down is one problem, whoever notices it.
+        if ($exception instanceof ConnectionException) {
+            return '';
+        }
+
+        $thrower = self::vendor($this->relative($exception->getFile()));
+        $library = '';
         foreach ($exception->getTrace() as $frame) {
-            $file = $frame['file'] ?? '';
-            $relative = $this->relative($file);
-            if ($relative !== $file && ! str_starts_with($relative, 'vendor' . DIRECTORY_SEPARATOR)) {
-                return $relative . ':' . ($frame['line'] ?? 0);
+            $file = $this->relative($frame['file'] ?? '');
+            // Every request and command comes from there.
+            if ($file === '' || in_array(basename($file), ['index.php', 'console', 'autoload_runtime.php'], true)) {
+                continue;
+            }
+
+            $vendor = self::vendor($file);
+            $place = $file . ':' . ($frame['line'] ?? 0);
+            if ($vendor === null) {
+                return $place;
+            }
+
+            if ($library === '' && $vendor !== $thrower) {
+                $library = $place;
             }
         }
 
-        return '';
+        return $library;
+    }
+
+    /**
+     * `doctrine` for vendor/doctrine/dbal/…; null for the site's own files.
+     */
+    private static function vendor(string $file): ?string
+    {
+        return preg_match('~(?:^|/)vendor/([^/]+)/~', str_replace('\\', '/', $file), $matches) === 1 ? $matches[1] : null;
     }
 
     private function location(Throwable $exception): string
@@ -217,7 +243,8 @@ final readonly class AlertFactory
 
     private function scrub(string $text, int $maxLength = 1000): string
     {
-        return $this->scrubber->scrub($this->relative($text), $maxLength);
+        // More would be cut anyway, and a message can have many megabytes.
+        return $this->scrubber->scrub($this->relative(mb_strcut($text, 0, 4 * Scrubber::MAX_INPUT)), $maxLength);
     }
 
     /**

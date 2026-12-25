@@ -14,6 +14,7 @@
     alerts       the errors, each with: title, message, class and location (null for a log message), facts
                  (label => value), causes (class, message, location), trace (call, location), count, heldBack
     withDetails  false when the mail server refused the details: then an alert has only title and message
+    omitted      errors of the same request that there was no room for
     heldBack     emails that were held back since the last one
     nextEmailAt  date, when this is the last email of the hour, or null
     repeatAfter  minutes until the same error is sent again
@@ -172,6 +173,7 @@ td.mono { font-family: Consolas, 'Courier New', monospace !important; }
 <td class="pad soft" style="padding: 8px 32px 0; font-family: {{ sans }}; font-size: 12px; line-height: 20px; color: #52525b;">
 {% block footer %}
 {% if not withDetails %}<b>The mail server refused the email with the details.</b><br>{% endif %}
+{% if omitted > 0 %}<b>Not shown, but in the log: {{ omitted }} more {{ omitted == 1 ? 'error' : 'errors' }} at the same time.</b><br>{% endif %}
 {% if nextEmailAt %}<b>This is the last email until {{ nextEmailAt|date('H:i T') }}, whatever happens.</b><br>{% endif %}
 {% if heldBack > 0 %}Held back since the last email, by the limits or a failure of the mail server: {{ heldBack }}.<br>{% endif %}
 The full errors are in var/log/ on the server. The same error is not sent again for {{ repeatAfter }} {{ repeatAfter == 1 ? 'minute' : 'minutes' }}.<br>

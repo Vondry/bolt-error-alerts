@@ -9,7 +9,6 @@ use Monolog\Handler\AbstractHandler;
 use Monolog\Level;
 use Monolog\LogRecord;
 use Symfony\Component\DependencyInjection\Attribute\AutowireServiceClosure;
-use Symfony\Component\ErrorHandler\Error\OutOfMemoryError;
 use Throwable;
 use Tomvondracek\ErrorAlerts\Alert\AlertFactory;
 use Tomvondracek\ErrorAlerts\Alert\PendingAlerts;
@@ -53,10 +52,8 @@ final class AlertHandler extends AbstractHandler
         $this->isBusy = true;
 
         try {
-            if (($record->context['exception'] ?? null) instanceof OutOfMemoryError) {
-                // Again: with opcache.preload, the class was there already.
-                OutOfMemory::makeRoom();
-            }
+            // Not only for an OutOfMemoryError: a page that got by with the last bytes must still do so.
+            OutOfMemory::makeRoom();
 
             $alert = ($this->factory)()->create($record);
             if ($alert !== null) {

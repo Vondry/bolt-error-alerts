@@ -189,6 +189,32 @@ final class EmailFactoryTest extends TestCase
         self::assertStringContainsString('Broken', $html);
     }
 
+    /**
+     * It may be what killed the process.
+     */
+    public function testOwnTemplateIsNotTriedAgainAfterACrash(): void
+    {
+        $html = (string) $this->create([
+            'template' => 'own.html.twig',
+        ], admission: new Admission(isAfterCrash: true), twig: static fn (): Environment => self::twig([
+            'own.html.twig' => 'Own',
+        ]))->getHtmlBody();
+
+        self::assertStringContainsString('Sent by bolt-error-alerts', $html);
+    }
+
+    public function testSaysHowManyErrorsAreLeftOut(): void
+    {
+        $email = self::emails()->create(AlertsConfig::fromArray([
+            'from' => 'site@example.com',
+        ]), [
+            'a' => new Alert('a', 'A', 'A', 'A'),
+        ], new Admission(), true, 995);
+
+        self::assertStringContainsString('Not shown, but in the log: 995 more errors at the same time.', (string) $email->getTextBody());
+        self::assertStringContainsString('Not shown, but in the log: 995 more errors at the same time.', self::visibleText($email));
+    }
+
     #[TestWith(['{{ alerts[0].nope() }}'])]
     #[TestWith(['{% if %}'])]
     public function testABrokenTemplateIsReplaced(string $template): void

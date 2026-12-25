@@ -91,10 +91,10 @@ final readonly class AlertMailer
      * @throws InvalidConfigurationException without a sender or a usable MAILER_DSN
      * @throws TransportExceptionInterface   when nobody got it
      */
-    public function send(AlertsConfig $config, array $alerts, Admission $admission): array
+    public function send(AlertsConfig $config, array $alerts, Admission $admission, int $omitted = 0): array
     {
-        $email = $this->emails->create($config, $alerts, $admission);
-        $withoutDetails = fn (): Email => $this->emails->create($config, $alerts, $admission, false);
+        $email = $this->emails->create($config, $alerts, $admission, true, $omitted);
+        $withoutDetails = fn (): Email => $this->emails->create($config, $alerts, $admission, false, $omitted);
         $problem = $this->problem();
         $mailer = $problem === null ? ($this->mailer)() : null;
         if (! $mailer instanceof MailerInterface) {

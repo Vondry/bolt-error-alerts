@@ -53,6 +53,8 @@ final class TestCommand extends Command
         try {
             $config = $this->configLoader->load();
             if ($config->to === []) {
+                $io->error('Nobody gets the alerts: `to` is empty.');
+
                 return Command::FAILURE;
             }
 

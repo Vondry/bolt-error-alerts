@@ -45,7 +45,7 @@ final readonly class EmailFactory
      *
      * @throws InvalidConfigurationException without a sender
      */
-    public function create(AlertsConfig $config, array $alerts, Admission $admission, bool $withDetails = true): Email
+    public function create(AlertsConfig $config, array $alerts, Admission $admission, bool $withDetails = true, int $omitted = 0): Email
     {
         $sender = $config->from ?? $this->settings->sender();
         if ($sender === null) {
@@ -55,7 +55,7 @@ final readonly class EmailFactory
             ));
         }
 
-        $context = $this->context($config, $alerts, $admission, $withDetails);
+        $context = $this->context($config, $alerts, $admission, $withDetails, $omitted);
         $email = (new Email())
             ->from($sender)
             ->subject($context['subject'])
@@ -65,7 +65,9 @@ final readonly class EmailFactory
         $email->getHeaders()
             ->addTextHeader('Auto-Submitted', 'auto-generated');
 
-        foreach (array_unique([$config->template ?? self::TEMPLATE, self::TEMPLATE]) as $template) {
+        // A template that used up the memory or the time must not do so again.
+        $own = $admission->isAfterCrash ? null : $config->template;
+        foreach (array_unique([$own ?? self::TEMPLATE, self::TEMPLATE]) as $template) {
             try {
                 return $email->html($this->render($template, $context));
             } catch (Throwable $exception) {
@@ -79,15 +81,26 @@ final readonly class EmailFactory
     /**
      * Tries the template of the project.
      *
+     * @param bool $render false: only whether it exists and its syntax
+     *
      * @throws Throwable what is wrong with it
      */
-    public function checkTemplate(AlertsConfig $config): void
+    public function checkTemplate(AlertsConfig $config, bool $render = true): void
     {
-        if ($config->template !== null) {
-            $this->render($config->template, $this->context($config, [
-                'example' => Alert::example(),
-            ], new Admission(), true));
+        if ($config->template === null) {
+            return;
         }
+
+        if (! $render) {
+            $this->twig()
+                ->load($config->template);
+
+            return;
+        }
+
+        $this->render($config->template, $this->context($config, [
+            'example' => Alert::example(),
+        ], new Admission(), true, 0));
     }
 
     /**
@@ -95,9 +108,9 @@ final readonly class EmailFactory
      *
      * @param non-empty-array<string, Alert> $alerts
      *
-     * @return array{name: string, host: string|null, subject: string, alerts: non-empty-list<Alert>, withDetails: bool, heldBack: int, nextEmailAt: DateTimeImmutable|null, repeatAfter: int, configFile: string}
+     * @return array{name: string, host: string|null, subject: string, alerts: non-empty-list<Alert>, withDetails: bool, omitted: int, heldBack: int, nextEmailAt: DateTimeImmutable|null, repeatAfter: int, configFile: string}
      */
-    private function context(AlertsConfig $config, array $alerts, Admission $admission, bool $withDetails): array
+    private function context(AlertsConfig $config, array $alerts, Admission $admission, bool $withDetails, int $omitted): array
     {
         $shown = [];
         foreach ($alerts as $fingerprint => $alert) {
@@ -120,6 +133,7 @@ final readonly class EmailFactory
             'subject' => mb_strimwidth($subject, 0, self::SUBJECT_LENGTH, '…'),
             'alerts' => $shown,
             'withDetails' => $withDetails,
+            'omitted' => $omitted,
             'heldBack' => $admission->heldBack,
             'nextEmailAt' => $admission->limitedTo === null ? null : (new DateTimeImmutable())->setTimestamp($admission->limitedTo),
             'repeatAfter' => $config->repeatAfter,
@@ -132,22 +146,28 @@ final readonly class EmailFactory
      */
     private function render(string $template, array $context): string
     {
-        $twig = ($this->twig)();
-        if (! $twig instanceof Environment) {
-            throw new RuntimeException('Twig is not available');
-        }
+        return $this->twig()
+            ->render($template, $context);
+    }
 
-        return $twig->render($template, $context);
+    private function twig(): Environment
+    {
+        $twig = ($this->twig)();
+
+        return $twig instanceof Environment ? $twig : throw new RuntimeException('Twig is not available');
     }
 
     /**
-     * @param array{name: string, host: string|null, alerts: non-empty-list<Alert>, withDetails: bool, heldBack: int, nextEmailAt: DateTimeImmutable|null, repeatAfter: int, configFile: string, ...} $context
+     * @param array{name: string, host: string|null, alerts: non-empty-list<Alert>, withDetails: bool, omitted: int, heldBack: int, nextEmailAt: DateTimeImmutable|null, repeatAfter: int, configFile: string, ...} $context
      */
     private static function text(array $context): string
     {
         $footer = [];
         if (! $context['withDetails']) {
             $footer[] = 'The mail server refused the email with the details.';
+        }
+        if ($context['omitted'] > 0) {
+            $footer[] = sprintf('Not shown, but in the log: %s at the same time.', self::plural($context['omitted'], 'more error'));
         }
         if ($context['nextEmailAt'] !== null) {
             $footer[] = sprintf('This is the last email until %s, whatever happens (max_per_hour).', $context['nextEmailAt']->format('H:i T'));

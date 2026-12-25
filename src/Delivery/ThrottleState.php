@@ -15,6 +15,7 @@ final class ThrottleState
      * @param int                            $heldBack    emails held back since the last one
      * @param int                           $pausedUntil nothing is sent before: an email is on its way, or one failed
      * @param int                           $failedAt    when the last email failed; 0 when it didn't
+     * @param array<string, int>             $sending     fingerprint => occurrences, of the email on its way
      */
     public function __construct(
         public array $sent = [],
@@ -22,6 +23,7 @@ final class ThrottleState
         public int $heldBack = 0,
         public int $pausedUntil = 0,
         public int $failedAt = 0,
+        public array $sending = [],
     ) {
     }
 
@@ -39,12 +41,20 @@ final class ThrottleState
             }
         }
 
+        $sending = [];
+        foreach (is_array($data['sending'] ?? null) ? $data['sending'] : [] as $fingerprint => $count) {
+            if (is_int($count)) {
+                $sending[(string) $fingerprint] = $count;
+            }
+        }
+
         return new self(
             array_values(array_filter(is_array($data['sent'] ?? null) ? $data['sent'] : [], is_int(...))),
             $errors,
             is_int($data['held_back'] ?? null) ? $data['held_back'] : 0,
             is_int($data['paused_until'] ?? null) ? $data['paused_until'] : 0,
             is_int($data['failed_at'] ?? null) ? $data['failed_at'] : 0,
+            $sending,
         );
     }
 
@@ -56,6 +66,7 @@ final class ThrottleState
             'held_back' => $this->heldBack,
             'paused_until' => $this->pausedUntil,
             'failed_at' => $this->failedAt,
+            'sending' => $this->sending,
         ], JSON_THROW_ON_ERROR);
     }
 }
