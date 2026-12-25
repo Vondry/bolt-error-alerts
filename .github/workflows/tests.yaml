@@ -1,0 +1,160 @@
+name: Tests
+
+on:
+  pull_request: null
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request makes the older run moot.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  COMPOSER_CACHE_DIR: /tmp/composer-cache
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        php-version: [ '8.2', '8.3', '8.4', '8.5' ]
+
+    name: PHPUnit - PHP ${{ matrix.php-version }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # see https://github.com/shivammathur/setup-php
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
+        with:
+          php-version: ${{ matrix.php-version }}
+          extensions: json, mbstring, pdo, curl, pdo_sqlite
+          coverage: none
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Cache Composer dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.COMPOSER_CACHE_DIR }}
+          key: ${{ runner.os }}-${{ matrix.php-version }}-${{ hashFiles('**/composer.json') }}
+
+      - run: composer install --no-progress --no-interaction
+
+      # Every file parses on this version: PHPStan reads code with a parser of
+      # its own and does not notice syntax of a newer PHP (`new Foo()->bar()`).
+      - name: Syntax
+        run: find src tests -name '*.php' -print0 | xargs -0 -n 1 -P 4 php -d display_errors=stderr -l > /dev/null
+
+      - run: vendor/bin/phpunit --colors=always
+
+  # tests/Docker: a real Bolt website breaks, and the email is in the inboxes of a real mail server.
+  docker:
+    name: Website and inbox in Docker
+    runs-on: ubuntu-latest
+    env:
+      PHP_VERSION: 8.4
+      COMPOSE_FILE: tests/Docker/compose.yaml
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: json, mbstring, pdo, curl, pdo_sqlite
+          coverage: none
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Cache Composer dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.COMPOSER_CACHE_DIR }}
+          key: ${{ runner.os }}-${{ env.PHP_VERSION }}-${{ hashFiles('**/composer.json') }}
+
+      - run: composer install --no-progress --no-interaction
+
+      - name: Start the website and the mail server
+        run: docker compose up --build --wait --wait-timeout 180
+        env:
+          COMPOSER_AUTH: '{"github-oauth": {"github.com": "${{ secrets.GITHUB_TOKEN }}"}}'
+
+      - run: vendor/bin/phpunit --colors=always --testsuite docker
+
+      - name: Logs of the containers and the website
+        if: failure()
+        run: |
+          docker compose logs --no-color
+          docker compose exec -T php tail -n 100 var/log/prod.log
+
+  # The oldest versions that composer.json allows.
+  lowest:
+    name: PHPUnit - lowest versions
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
+        with:
+          php-version: '8.2'
+          extensions: json, mbstring, pdo, curl, pdo_sqlite
+          coverage: none
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - run: composer require --dev 'bolt/core:6.0.*' --no-update
+
+      # Composer refuses versions with security advisories, and Bolt 6.0 has some. Here they are only tested.
+      - run: composer update --prefer-lowest --prefer-stable --no-blocking --no-progress --no-interaction
+
+      # Old packages use what newer ones deprecate; that is not ours to fix. The tests with Bolt's kernel
+      # have the project configuration for the newest versions.
+      - run: vendor/bin/phpunit --colors=always --do-not-fail-on-deprecation --exclude-group=bolt
+
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-latest
+    env:
+      PHP_VERSION: 8.4
+      # Minimum line coverage of src/, in percent.
+      MIN_COVERAGE: 95
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: json, mbstring, pdo, curl, pdo_sqlite
+          coverage: pcov
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Cache Composer dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.COMPOSER_CACHE_DIR }}
+          key: ${{ runner.os }}-${{ env.PHP_VERSION }}-${{ hashFiles('**/composer.json') }}
+
+      - run: composer install --no-progress --no-interaction
+
+      - run: vendor/bin/phpunit --colors=always --coverage-text --coverage-clover=var/coverage.xml
+
+      - name: Check minimum coverage
+        run: |
+          # The `$` are PHP's, not the shell's.
+          # shellcheck disable=SC2016
+          php -r '
+            $metrics = simplexml_load_file("var/coverage.xml")->project->metrics;
+            $coverage = 100 * (int) $metrics["coveredstatements"] / max(1, (int) $metrics["statements"]);
+            printf("Line coverage: %.2f%% (minimum %d%%)\n", $coverage, getenv("MIN_COVERAGE"));
+            exit($coverage < (float) getenv("MIN_COVERAGE") ? 1 : 0);
+          '

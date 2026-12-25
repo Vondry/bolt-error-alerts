@@ -1,1 +1,21 @@
-# An example of a services.yaml file in an extension
+# Copied to config/packages/extension_bolt-error-alerts.yaml by `extensions:configure`.
+#
+# The extension's classes are auto-registered (autowired + autoconfigured) by Bolt's generated
+# config/services_bolt.yaml: the event subscriber and the console command need nothing here.
+
+# Register the @bolt-error-alerts Twig namespace at container level, so it resolves everywhere: web
+# requests, the CLI (`debug:twig`, `lint:twig`, `cache:warmup`).
+twig:
+  paths:
+    '%kernel.project_dir%/vendor/tomvondracek/bolt-error-alerts/templates': bolt-error-alerts
+
+# Give every log record to the extension too, in production only. The project's own handlers (log
+# files) stay as they are. For another environment, such as `staging`, add the same lines under
+# `when@staging` to the project's config/packages/monolog.yaml: this file is overwritten by
+# `extensions:configure`.
+when@prod:
+  monolog:
+    handlers:
+      bolt_error_alerts:
+        type: service
+        id: Tomvondracek\ErrorAlerts\Log\AlertHandler

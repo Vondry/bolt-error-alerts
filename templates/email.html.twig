@@ -1,0 +1,190 @@
+{#
+  The HTML version of an email about errors. To change it, set `template` in
+  config/extensions/tomvondracek-erroralerts.yaml to a template of your own. It can extend this one and
+  replace only a part:
+
+      {% extends '@bolt-error-alerts/email.html.twig' %}
+      {% set accent = '#0f766e' %}
+      {% block footer %}Call Jane.{% endblock %}
+
+  Variables:
+    name         sitename in config/bolt/config.yaml
+    host         host of `canonical`, or null
+    subject      the subject of the email
+    alerts       the errors, each with: title, message, class and location (null for a log message), facts
+                 (label => value), causes (class, message, location), trace (call, location), count, heldBack
+    withDetails  false when the mail server refused the details: then an alert has only title and message
+    omitted      errors of the same request that there was no room for
+    heldBack     emails that were held back since the last one
+    nextEmailAt  date, when this is the last email of the hour, or null
+    repeatAfter  minutes until the same error is sent again
+    configFile   path of the config file
+
+  Written for email clients: tables, inline styles, nothing loaded from elsewhere. The <style> below only adds
+  to that (narrow screens, dark mode); some clients remove it.
+#}
+{% set accent = accent|default('#dc2626') %}
+{% set accentInDarkMode = accentInDarkMode|default('#f87171') %}
+{% set sans = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" %}
+{% set mono = "SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'Courier New', monospace" -%}
+{# Lets long class names and paths break after a separator; Gmail and Outlook ignore the CSS for it. #}
+{%- macro breakable(text) -%}
+{{ text|e('html')|replace({'\\': '\\<wbr>', '/': '/<wbr>', '-&gt;': '<wbr><span style="white-space: nowrap;">-&gt;</span>', '::': '<wbr>::'})|raw }}
+{%- endmacro -%}
+<!DOCTYPE html>
+<html lang="en" dir="ltr" xmlns="http://www.w3.org/1999/xhtml" xmlns:o="urn:schemas-microsoft-com:office:office">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="format-detection" content="telephone=no, date=no, address=no, email=no, url=no">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<title>{{ subject }}</title>
+<!--[if mso]>
+<xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml>
+<style>
+table { border-collapse: collapse; }
+td { font-family: 'Segoe UI', Arial, sans-serif !important; }
+td.mono { font-family: Consolas, 'Courier New', monospace !important; }
+</style>
+<![endif]-->
+{% block styles %}
+<style>
+:root { color-scheme: light dark; supported-color-schemes: light dark; }
+@media (max-width: 600px) {
+  .outer { padding: 12px 8px !important; }
+  .pad { padding-left: 20px !important; padding-right: 20px !important; }
+  .message { font-size: 18px !important; line-height: 26px !important; }
+}
+@media (prefers-color-scheme: dark) {
+  .bg { background-color: #101113 !important; }
+  .card { background-color: #1b1d21 !important; border-right-color: #2e3238 !important; border-bottom-color: #2e3238 !important; border-left-color: #2e3238 !important; }
+  .accent { color: {{ accentInDarkMode }} !important; }
+  .box { background-color: #131518 !important; border-color: #2e3238 !important; }
+  .strong { color: #f4f4f5 !important; }
+  .text { color: #d4d4d8 !important; }
+  .soft { color: #a1a1aa !important; }
+  .line { border-color: #2e3238 !important; }
+  .pill { background-color: #3b1d1f !important; color: #fca5a5 !important; }
+}
+</style>
+{% endblock %}
+</head>
+<body class="bg" style="margin: 0; padding: 0; width: 100%; background-color: #f4f4f5; -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%;">
+<div style="display: none; max-height: 0; overflow: hidden; mso-hide: all; font-size: 1px; line-height: 1px; color: #f4f4f5;">
+  {%- block preheader %}{{ alerts[0].message|slice(0, 140) }}{% if alerts[0].location %} – {{ alerts[0].location }}{% endif %}{% endblock -%}
+</div>
+<table role="presentation" class="bg" width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%; background-color: #f4f4f5;">
+<tr>
+<td class="outer" align="center" style="padding: 32px 16px;">
+<!--[if mso]><table role="presentation" width="640" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%; max-width: 640px; margin: 0 auto;">
+
+<tr>
+<td class="pad" style="padding: 0 32px 16px; font-family: {{ sans }};">
+{% block header %}
+<div class="strong" style="font-size: 16px; line-height: 24px; font-weight: bold; color: #18181b;">{{ name }}</div>
+<div class="soft" style="font-size: 13px; line-height: 20px; color: #52525b;">{% if host and host != name %}{{ host }} &middot; {% endif %}{{ alerts|length == 1 ? 'An error needs attention' : alerts|length ~ ' errors need attention' }}</div>
+{% endblock %}
+</td>
+</tr>
+
+{% for alert in alerts %}
+<tr>
+<td style="padding: 0 0 16px;">
+{% block alert %}
+{% from '@bolt-error-alerts/email.html.twig' import breakable %}
+<table role="presentation" class="card" width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%; table-layout: fixed; border-collapse: separate; background-color: #ffffff; border: 1px solid #e4e4e7; border-top: 4px solid {{ accent }}; border-radius: 8px;">
+<tr>
+<td class="pad" style="padding: 24px 32px 20px; font-family: {{ sans }}; word-break: break-word; overflow-wrap: break-word;">
+{% if alert.class %}
+<div class="accent" style="font-size: 13px; line-height: 20px; font-weight: bold; color: {{ accent }};">{{ breakable(alert.class) }}</div>
+{% endif %}
+<div class="message strong" style="margin: 4px 0 0; font-size: 20px; line-height: 28px; font-weight: bold; color: #18181b;">{{ breakable(alert.message) }}</div>
+{% if alert.location %}
+<div class="soft" style="margin: 8px 0 0; font-family: {{ mono }}; font-size: 13px; line-height: 20px; color: #52525b;">{{ breakable(alert.location) }}</div>
+{% endif %}
+{% if alert.count > 1 or alert.heldBack > 0 %}
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 12px 0 0;">
+<tr>
+<td class="pill" style="padding: 4px 12px; background-color: #fef2f2; border-radius: 12px; font-family: {{ sans }}; font-size: 13px; line-height: 20px; color: #991b1b;">
+{%- if alert.count > 1 %}{{ alert.count }}&times; at once{% endif %}
+{%- if alert.count > 1 and alert.heldBack > 0 %} &middot; {% endif %}
+{%- if alert.heldBack > 0 %}{{ alert.heldBack }}&times; more since the last email{% endif -%}
+</td>
+</tr>
+</table>
+{% endif %}
+</td>
+</tr>
+
+{% if alert.facts %}
+<tr>
+<td class="pad" style="padding: 0 32px 20px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%; table-layout: fixed;">
+{% for label, value in alert.facts %}
+<tr>
+<td class="soft line" width="88" valign="top" style="width: 88px; padding: 8px 8px 8px 0; border-top: 1px solid #e4e4e7; font-family: {{ sans }}; font-size: 13px; line-height: 20px; color: #52525b;">{{ label }}</td>
+<td class="text line" valign="top" style="padding: 8px 0; border-top: 1px solid #e4e4e7; font-family: {{ sans }}; font-size: 13px; line-height: 20px; color: #3f3f46; word-break: break-word; overflow-wrap: break-word;">{{ breakable(value) }}</td>
+</tr>
+{% endfor %}
+</table>
+</td>
+</tr>
+{% endif %}
+
+{% for cause in alert.causes %}
+<tr>
+<td class="pad" style="padding: 0 32px 16px; font-family: {{ sans }}; font-size: 13px; line-height: 20px; word-break: break-word; overflow-wrap: break-word;">
+<div class="soft" style="color: #52525b;">Caused by</div>
+<div class="strong" style="font-weight: bold; color: #18181b;">{{ breakable(cause.class) }}</div>
+<div class="text" style="color: #3f3f46;">{{ breakable(cause.message) }}</div>
+<div class="soft" style="font-family: {{ mono }}; font-size: 12px; color: #52525b;">{{ breakable(cause.location) }}</div>
+</td>
+</tr>
+{% endfor %}
+
+{% if alert.trace %}
+<tr>
+<td class="pad" style="padding: 0 32px 28px;">
+<div class="soft" style="margin: 0 0 8px; font-family: {{ sans }}; font-size: 13px; line-height: 20px; color: #52525b;">Stack trace</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width: 100%; table-layout: fixed;">
+<tr>
+<td class="box text mono" style="padding: 12px 16px 6px; background-color: #fafafa; border: 1px solid #e4e4e7; border-radius: 6px; font-family: {{ mono }}; font-size: 12px; line-height: 20px; color: #3f3f46; word-break: break-word; overflow-wrap: break-word;">
+{% for frame in alert.trace %}
+{# The site's own code stands out: that is where to look first. #}
+{% set isOwn = frame.location starts with 'src/' or frame.location starts with 'public/theme/' %}
+<div{% if isOwn %} class="strong"{% endif %} style="margin: 0 0 6px; {{ isOwn ? 'font-weight: bold; color: #18181b;' }}">{{ breakable(frame.call) }}<br><span class="soft" style="font-weight: normal; color: #52525b;">{{ breakable(frame.location) }}</span></div>
+{% endfor %}
+</td>
+</tr>
+</table>
+</td>
+</tr>
+{% endif %}
+</table>
+{% endblock %}
+</td>
+</tr>
+{% endfor %}
+
+<tr>
+<td class="pad soft" style="padding: 8px 32px 0; font-family: {{ sans }}; font-size: 12px; line-height: 20px; color: #52525b;">
+{% block footer %}
+{% if not withDetails %}<b>The mail server refused the email with the details.</b><br>{% endif %}
+{% if omitted > 0 %}<b>Not shown, but in the log: {{ omitted }} more {{ omitted == 1 ? 'error' : 'errors' }} at the same time.</b><br>{% endif %}
+{% if nextEmailAt %}<b>This is the last email until {{ nextEmailAt|date('H:i T') }}, whatever happens.</b><br>{% endif %}
+{% if heldBack > 0 %}Held back since the last email, by the limits or a failure of the mail server: {{ heldBack }}.<br>{% endif %}
+The full errors are in var/log/ on the server. The same error is not sent again for {{ repeatAfter }} {{ repeatAfter == 1 ? 'minute' : 'minutes' }}.<br>
+Sent by bolt-error-alerts, configured in {{ configFile }}.
+{% endblock %}
+</td>
+</tr>
+</table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td>
+</tr>
+</table>
+</body>
+</html>

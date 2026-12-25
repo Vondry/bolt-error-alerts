@@ -2,44 +2,51 @@
 
 declare(strict_types=1);
 
-namespace AcmeCorp\ReferenceExtension;
+namespace Tomvondracek\ErrorAlerts;
 
 use Bolt\Extension\BaseExtension;
+use Throwable;
+use Tomvondracek\ErrorAlerts\Log\ErrorLog;
+use Tomvondracek\ErrorAlerts\Setup\SetupNoticeWidget;
+use Tomvondracek\ErrorAlerts\Setup\SetupStatus;
 
-class Extension extends BaseExtension
+final class Extension extends BaseExtension
 {
-    /**
-     * Return the full name of the extension
-     */
+    private const DASHBOARD_ROUTE = 'bolt_dashboard';
+
     public function getName(): string
     {
-        return 'AcmeCorp ReferenceExtension';
+        return 'Error Alerts';
     }
 
     /**
-     * Ran automatically, if the current request is in a browser.
-     * You can use this method to set up things in your extension.
-     *
-     * Note: This runs on every request. Make sure what happens here is quick
-     * and efficient.
+     * Runs on every browser request: nothing to do on any page but the dashboard.
      */
     public function initialize(): void
     {
-        $this->addWidget(new ReferenceWidget());
+        if ($this->getRequest()->attributes->get('_route') !== self::DASHBOARD_ROUTE) {
+            return;
+        }
 
-        $this->addTwigNamespace('reference-extension');
-
-        $this->addListener('kernel.response', [new EventListener(), 'handleEvent']);
+        try {
+            $this->showProblems();
+        } catch (Throwable $exception) {
+            // The dashboard matters more than the notice.
+            ErrorLog::write('could not check its setup', $exception);
+        }
     }
 
-    /**
-     * Ran automatically, if the current request is from the command line (CLI).
-     * You can use this method to set up things in your extension.
-     *
-     * Note: This runs on every request. Make sure what happens here is quick
-     * and efficient.
-     */
-    public function initializeCli(): void
+    private function showProblems(): void
     {
+        // The namespace is registered at container level, in config/services.yaml (copied to
+        // config/packages/extension_bolt-error-alerts.yaml by `extensions:configure`). This is for
+        // projects that have not run it yet, which is one of the problems to show.
+        $this->addTwigNamespace('bolt-error-alerts');
+
+        $status = $this->getService(SetupStatus::class);
+        $problems = $status instanceof SetupStatus ? $status->problems() : [];
+        if ($problems !== []) {
+            $this->addWidget(new SetupNoticeWidget($problems));
+        }
     }
 }

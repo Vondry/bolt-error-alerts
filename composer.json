@@ -1,38 +1,82 @@
 {
-    "name": "acmecorp/reference-extension",
-    "description": "📦 This Bolt extension can be used as a starting point to base your own extensions on.",
+    "name": "tomvondracek/bolt-error-alerts",
+    "description": "Bolt CMS extension that emails you when production breaks: uncaught exceptions, PHP fatal errors and failed console commands, sent after the response, with secrets masked, and never as a flood.",
     "type": "bolt-extension",
     "license": "MIT",
+    "keywords": ["bolt", "bolt-extension", "error-monitoring", "alerts", "email", "monolog", "notifications"],
     "authors": [
         {
-            "name": "YourNameHere",
-            "email": "youremail@acme.com"
+            "name": "Tomáš Vondráček",
+            "email": "tomasvondrac@gmail.com"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/Vondry/bolt-error-alerts/issues",
+        "source": "https://github.com/Vondry/bolt-error-alerts",
+        "security": "https://github.com/Vondry/bolt-error-alerts/security/policy"
+    },
+    "funding": [
+        {
+            "type": "github",
+            "url": "https://github.com/sponsors/Vondry"
         }
     ],
     "require": {
         "php": ">=8.2",
-        "twig/twig": "^3.3"
+        "monolog/monolog": "^3.9",
+        "psr/clock": "^1.0",
+        "symfony/console": "^6.4.51 || ^7.0",
+        "symfony/dependency-injection": "^6.4.53 || ^7.0",
+        "symfony/error-handler": "^6.4.53 || ^7.0",
+        "symfony/event-dispatcher": "^6.4.44 || ^7.0",
+        "symfony/http-foundation": "^6.4.53 || ^7.4.27",
+        "symfony/http-kernel": "^6.4.53 || ^7.4.27",
+        "symfony/mailer": "^6.4.53 || ^7.0",
+        "symfony/mime": "^6.4.53 || ^7.0",
+        "symfony/polyfill-php84": "^1.43.0",
+        "symfony/yaml": "^6.4.51 || ^7.0",
+        "twig/twig": "^3.32.1"
     },
     "require-dev": {
-        "bolt/core": "^6.0",
-        "phpstan/extension-installer": "1.4.3",
-        "phpstan/phpstan": "2.1.31",
-        "phpstan/phpstan-deprecation-rules": "2.0.3",
-        "rector/rector": "2.2.7",
-        "symplify/easy-coding-standard": "^13"
+        "bolt/core": "^6.1.10",
+        "phpstan/extension-installer": "1.4.4",
+        "phpstan/phpstan": "2.4.0",
+        "phpstan/phpstan-deprecation-rules": "2.0.7",
+        "phpstan/phpstan-phpunit": "2.1.11",
+        "phpstan/phpstan-strict-rules": "2.1.3",
+        "phpunit/phpunit": "^11.5.58 || ^12.5.50",
+        "rector/rector": "2.9.7",
+        "symplify/easy-coding-standard": "^13.3.27"
+    },
+    "conflict": {
+        "bolt/core": "<6.0 || >=7.0"
     },
     "autoload": {
         "psr-4": {
-            "AcmeCorp\\ReferenceExtension\\": "src/"
+            "Tomvondracek\\ErrorAlerts\\": "src/"
         }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Tomvondracek\\ErrorAlerts\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "test": "phpunit",
+        "test:docker": [
+            "Composer\\Config::disableProcessTimeout",
+            "docker compose -f tests/Docker/compose.yaml up --build --wait",
+            "phpunit --testsuite docker",
+            "docker compose -f tests/Docker/compose.yaml down"
+        ]
     },
     "minimum-stability": "dev",
     "prefer-stable": true,
     "extra": {
         "branch-alias": {
-            "dev-main": "2.0.x-dev"
+            "dev-main": "1.0.x-dev"
         },
-        "entrypoint": "AcmeCorp\\ReferenceExtension\\Extension"
+        "entrypoint": "Tomvondracek\\ErrorAlerts\\Extension"
     },
     "config": {
         "allow-plugins": {

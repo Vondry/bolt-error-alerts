@@ -1,0 +1,15 @@
+sitename: Test site
+theme: test
+canonical: https://example.com
+homepage: pages/1
+timezone: Europe/Prague
+date_format: 'F j, Y H:i'
+maintenance_mode: false
+record_template: record.twig
+listing_template: listing.twig
+notfound: [ helpers/page_404.html.twig ]
+maintenance: [ closed.twig ]
+internal_server_error: [ helpers/page_500.html.twig ]
+htmlcleaner:
+  allowed_tags: [ p, a, strong, em ]
+  allowed_attributes: [ href ]

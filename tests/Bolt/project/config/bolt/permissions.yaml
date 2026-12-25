@@ -1,0 +1,9 @@
+assignable_roles: [ROLE_EDITOR, ROLE_ADMIN]
+global:
+  dashboard: [ROLE_EDITOR]
+  maintenance-mode: [ROLE_EDITOR]
+contenttype-all: []
+contenttype-base: []
+contenttype-default:
+  view: [PUBLIC_ACCESS]
+contenttypes: ~

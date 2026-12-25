@@ -1,0 +1,6 @@
+# Bolt writes the extensions it finds into this file.
+services:
+  _defaults:
+    autowire: true
+    autoconfigure: true
+    bind: {  }
