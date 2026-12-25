@@ -3,6 +3,13 @@
 Emails you when a Bolt 6 site in production breaks, with what you need to find the error and without what must not
 leave the server.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/email-dark.png">
+  <img src="docs/email-light.png" alt="The email: name of the site, exception with its message and place, time, request and status, the cause, and the stack trace with the site's own code in bold" width="600">
+</picture>
+
+*The default email. The [subject](#subject) and the [template](#template) are yours to change.*
+
 - **What needs attention at once**: uncaught exceptions (error 500), PHP fatal errors (out of memory and timeouts
   included), failed console commands and cron jobs, and everything logged as `critical` or worse
 - **Nothing else**: no 403, 404 or other 4xx, no mistyped console commands, and no visitors of a site in Bolt's
@@ -144,19 +151,21 @@ each error) and `footer`, the colors `accent` and `accentInDarkMode`:
 {% block footer %}Questions? Call Jane.{% endblock %}
 ```
 
-A template that extends nothing replaces the whole HTML version. The variables are listed at the top of
+A template that extends nothing replaces the whole HTML version. The plain-text version stays as it is: it is what is
+left when a template or Twig fails. The variables are listed at the top of
 [`templates/email.html.twig`](templates/email.html.twig). They are masked already, but still text that a visitor may have
 written: don't use `|raw` on them.
 
-If the template fails, the email is sent with the default one; if Twig itself doesn't work, as plain text. The dashboard
-and `error-alerts:test` say so. `@theme/` works everywhere; a path without it is only found in the project's
+If the template fails, the email is sent with the default one; if Twig itself doesn't work, as plain text. If the template
+uses up the memory or never ends, the next attempt after 10 minutes has the default one. The dashboard and
+`error-alerts:test` say what is wrong. `@theme/` works everywhere; a path without it is only found in the project's
 `templates/`.
 
 ### The same error
 
 "The same error" is the same exception class from the same file and line, or the same log message before its
-placeholders are filled in. For errors that a library throws, the place in your own code that called it counts too, so
-one failed SQL query doesn't hide the others.
+placeholders are filled in. For errors that a library throws, the code that called it counts too: your own, or else the
+first of another package. So one failed SQL query doesn't hide the others. A database that is down is one error.
 
 ## Your own alerts
 
@@ -179,7 +188,8 @@ Only the message, its placeholders and the exception are sent, not the rest of t
 - **A mail server that is down.** The attempt is logged in PHP's error log, the dashboard shows a notice until an email
   goes out again, and the next attempt is at the earliest after 10 minutes. The visitors get the usual pages.
 - **Two errors at the same moment.** One email is sent at a time, so that a slow mail server can't keep all of PHP's
-  processes busy. An error during these seconds is only counted; it is in the log, and sent when it happens again.
+  processes busy. An error during these seconds is only counted; it is in the log, and sent when it happens again. An
+  email has room for five different errors of one request and says how many more there were.
 - **Commands that fail quietly**: those that return an exit code without an exception. A command that never ends, such
   as `messenger:consume`, sends only when it stops.
 
@@ -188,13 +198,15 @@ Only the message, its placeholders and the exception are sent, not the rest of t
 - An email is made from a fixed list of facts: time, log channel, method, path, route, status, name of the command,
   exceptions and a stack trace without arguments. Nothing else is read from the request.
 - In messages and paths these are masked: user and password in a DSN or URL, query strings of URLs, values of anything
-  called password, token, secret, API key and the like, authorization headers, JSON Web Tokens, UUIDs, long random
-  strings such as the token of a password reset link, and email addresses. This is a safety net and no guarantee: don't put
-  secrets or personal data in exception messages.
+  called password, token, secret, API key and the like (also as an option of a command), authorization headers, JSON Web
+  Tokens, UUIDs, long random strings such as the token of a password reset link, card numbers, the values in a
+  database's "duplicate entry" message, and email addresses. This is a safety net and no guarantee: names, phone numbers
+  and IP addresses in an exception message are sent. Don't put personal data there.
 - Everything in the HTML version is escaped, and every message is one line without control characters. An error message
   can't add markup, email headers or made-up lines.
 - The recipients come only from the config file, never from a request.
 - A visitor can't keep an error secret with text that a spam filter refuses: the email is then sent without the details.
+  This doesn't work with `failover(…)` or `roundrobin(…)` in `MAILER_DSN`, which don't say why a server refused it.
 - The notice on the dashboard says what to do, without paths of the server or content of the config file.
 - When it can't keep count of the emails (`var/cache/` is not writable), it sends none rather than a flood, and says so
   in PHP's error log and on the dashboard.
@@ -217,10 +229,11 @@ Only the message, its placeholders and the exception are sent, not the rest of t
 - Commit `config/services_bolt.yaml` together with `config/packages/extension_bolt-error-alerts.yaml`, if your project
   has them in git: the second needs the first.
 - Several servers behind a load balancer count for themselves, so each of them sends its own emails.
-- Without PHP-FPM (`mod_php`) the visitor of a broken page may wait for the mail server, at most 10 seconds for each of
-  its answers.
-- To make sure that an error is reported when the memory is used up, the memory limit of that one request is raised, if
-  less than 32 MB are left. Without it, Symfony shows and logs nothing when many small objects fill the memory.
+- Without PHP-FPM (`mod_php`) the visitor of a broken page may wait for the mail server: up to about 20 seconds for an
+  answer that never comes. With PHP-FPM, only one PHP process does. No further recipient is tried after 10 seconds.
+- To report an error when the memory is used up, the extension raises the memory limit of that one request, if less than
+  32 MB are left. Without it, Symfony shows and logs nothing when many small objects fill the memory. If your server fixes
+  the limit (`php_admin_value[memory_limit]`), only an error about one big allocation is reported.
 - Everything else is as without the extension, also when an email can't be sent: the same pages, the same exit codes of
   commands, and every error, complete and unmasked, in your log files. The emails are only an addition, so the log is
   the place to look for the details. A test compares a site with and without the extension.
@@ -235,6 +248,13 @@ vendor/bin/ecs check
 vendor/bin/phpstan analyse --memory-limit=1G
 vendor/bin/rector process --dry-run
 ```
+
+```bash
+composer test:docker
+```
+
+needs Docker. It installs a new Bolt website with this extension, breaks it, and reads the emails from the inboxes of a
+real mail server over IMAP (`tests/Docker/`). CI does the same.
 
 `tests/Bolt/` runs Bolt's own kernel in production, wired by the files the extension ships, and breaks it in every way
 described above.
