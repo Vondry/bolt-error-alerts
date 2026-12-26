@@ -6,6 +6,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-26
+
+### Changed
+
+- Requires `monolog/monolog` 3.14 or newer (was 3.9). It fixes two security problems in handlers
+  that the extension doesn't use.
+
+### Development
+
+- Tested on PHP 8.6 too.
+- Development dependencies updated: PHPStan 2.4.1 and ECS 13.3.28.
+- The tests ignore deprecations between other packages, e.g. of Bolt on PHP 8.6. Those of the
+  extension still fail them.
+
 ## [1.0.0] - 2026-12-25
 
 ### Added
@@ -23,5 +37,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `bin/console error-alerts:test` sends a test email and shows what is wrong with the setup, as does a
   notice on the dashboard.
 
-[Unreleased]: https://github.com/Vondry/bolt-error-alerts/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/Vondry/bolt-error-alerts/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/Vondry/bolt-error-alerts/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/Vondry/bolt-error-alerts/releases/tag/v1.0.0
