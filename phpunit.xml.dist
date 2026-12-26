@@ -22,7 +22,8 @@
             <directory>tests/Docker</directory>
         </testsuite>
     </testsuites>
-    <source>
+    <!-- Indirect: one package calls another, e.g. Bolt on PHP 8.6. Only they can fix that; the extension's own still fail. -->
+    <source ignoreIndirectDeprecations="true">
         <include>
             <directory>src</directory>
         </include>
