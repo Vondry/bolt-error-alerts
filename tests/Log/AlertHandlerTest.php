@@ -84,12 +84,20 @@ final class AlertHandlerTest extends TestCase
     public function testMakesRoomWhenTheMemoryIsNearlyUsedUp(): void
     {
         $before = (string) ini_get('memory_limit');
-        ini_set('memory_limit', (string) (memory_get_usage(true) + 4 * 1024 * 1024));
+        $used = memory_get_usage(true);
+        ini_set('memory_limit', (string) ($used + 4 * 1024 * 1024));
+        $more = '';
 
         try {
-            (new Logger('app', [$this->handler($this->factory(...))]))->critical('Only this message');
+            // Reading the error takes memory as well, which PHP gets in steps of 2 MB.
+            (new Logger('app', [$this->handler(function () use (&$more): AlertFactory {
+                $more = str_repeat('x', 3 * 1024 * 1024);
 
-            self::assertGreaterThan(memory_get_usage(true) + 30 * 1024 * 1024, (int) ini_get('memory_limit'));
+                return $this->factory();
+            })]))->critical('Only this message');
+
+            self::assertNotSame('', $more);
+            self::assertGreaterThanOrEqual($used + 32 * 1024 * 1024, (int) ini_get('memory_limit'));
         } finally {
             ini_set('memory_limit', $before);
         }
