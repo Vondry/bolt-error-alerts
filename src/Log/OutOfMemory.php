@@ -23,6 +23,9 @@ final class OutOfMemory
 
     private static bool $isPrepared = false;
 
+    /** The limit that makeRoom() has set. */
+    private static ?string $raisedLimit = null;
+
     public static function prepare(): void
     {
         if (self::$isPrepared) {
@@ -31,20 +34,37 @@ final class OutOfMemory
 
         self::$isPrepared = true;
         spl_autoload_register(static function (string $class): void {
+            // Only once, as with every class. The process ends with this error.
             if ($class === OutOfMemoryError::class) {
-                self::makeRoom();
+                self::raise();
             }
         }, prepend: true);
     }
 
+    /**
+     * For an error that doesn't end the process. Once: the limit is there to stop an import or a worker that
+     * uses more and more, whatever it logs.
+     */
     public static function makeRoom(): void
+    {
+        if (self::$raisedLimit === null || self::$raisedLimit !== ini_get('memory_limit')) {
+            self::$raisedLimit = self::raise();
+        }
+    }
+
+    /**
+     * @return string|null the new limit; null: it is still the old one
+     */
+    private static function raise(): ?string
     {
         $limit = ini_parse_quantity((string) ini_get('memory_limit'));
         $needed = memory_get_usage(true) + self::EXTRA_MEMORY;
         // One big allocation fails long before the limit: never lower it. -1 is no limit.
-        if ($limit > 0 && $limit < $needed) {
-            // Fails when the server fixes the limit (php_admin_value), and warns above PHP 8.5's max_memory_limit.
-            @ini_set('memory_limit', (string) $needed);
+        // Fails when the server fixes the limit (php_admin_value), and warns above PHP 8.5's max_memory_limit.
+        if ($limit > 0 && $limit < $needed && @ini_set('memory_limit', (string) $needed) !== false) {
+            return (string) $needed;
         }
+
+        return null;
     }
 }
