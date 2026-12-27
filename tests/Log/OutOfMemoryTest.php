@@ -27,6 +27,22 @@ final class OutOfMemoryTest extends TestCase
     }
 
     /**
+     * A worker that raised its limit for an earlier error, and then runs out of memory for good. It ends with
+     * that, so there is room once more.
+     */
+    public function testMakesRoomForTheLastErrorAlsoAfterAnEarlierOne(): void
+    {
+        $code = sprintf(
+            'require %1$s; %2$s::prepare(); %2$s::makeRoom(); $first = (int) ini_get("memory_limit"); $leak = str_repeat("x", $first - memory_get_usage(true) - (8 << 20)); %2$s::makeRoom(); echo (int) ini_get("memory_limit") === $first ? "same" : "raised"; class_exists(%3$s); echo " ", (int) ini_get("memory_limit") - memory_get_usage(true) > 30 << 20 ? "room" : "none";',
+            var_export(dirname(__DIR__, 2) . '/vendor/autoload.php', true),
+            OutOfMemory::class,
+            var_export(OutOfMemoryError::class, true)
+        );
+
+        self::assertSame('same room', shell_exec(escapeshellarg(PHP_BINARY) . ' -d display_errors=0 -d memory_limit=16M -r ' . escapeshellarg($code)));
+    }
+
+    /**
      * One big allocation fails while most of the memory is free. The error page may need that.
      */
     #[TestWith(['1G'])]

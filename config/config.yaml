@@ -33,5 +33,6 @@ template: ~
 # in the meantime.
 repeat_after: 60
 
-# At most this many emails in an hour (1–60), whatever happens.
+# At most this many emails in an hour (1–60), whatever happens. The next one names the errors that were
+# held back.
 max_per_hour: 10

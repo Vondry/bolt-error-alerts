@@ -134,6 +134,22 @@ final class AlertSenderTest extends TestCase
     }
 
     /**
+     * A visitor could repeat a text that the spam filter wants later, and stop all emails with it.
+     */
+    public function testDetailsThatAreRefusedForNowDoNotStopTheOthers(): void
+    {
+        $this->mailer->forbidden = 'CHEAP-PILLS';
+        $this->mailer->refusal = new UnexpectedResponseException('451 try again later', 451);
+
+        $this->pending->add(new Alert('a', 'CHEAP-PILLS', 'A', 'CHEAP-PILLS'));
+        $this->flush();
+        $this->pending->add(new Alert('b', 'B', 'B', ''));
+        $this->flush();
+
+        self::assertSame(['[Bolt Error for Bolt site]: A', '[Bolt Error for Bolt site]: B'], $this->subjects());
+    }
+
+    /**
      * Also errors of PHP, which are no Exception.
      */
     public function testAnyFailureEndsHere(): void

@@ -97,6 +97,31 @@ final class AlertHandlerTest extends TestCase
         self::assertCount(1, $this->pending->drain());
     }
 
+    /**
+     * A worker or an import that uses more and more memory, and logs its errors: the limit is there to stop
+     * it. Every request of a worker may have a new handler.
+     */
+    public function testTheLimitIsRaisedOnlyOnceInAProcess(): void
+    {
+        $before = (string) ini_get('memory_limit');
+        $leak = [];
+        $limits = [];
+
+        try {
+            ini_set('memory_limit', (string) (memory_get_usage(true) + 4 * 1024 * 1024));
+            for ($i = 0; $i < 3; ++$i) {
+                (new Logger('app', [$this->handler($this->factory(...))]))->critical('Failed');
+                $limits[] = (int) ini_get('memory_limit');
+                $leak[] = str_repeat('x', 6 * 1024 * 1024);
+            }
+        } finally {
+            ini_set('memory_limit', $before);
+        }
+
+        self::assertCount(3, $leak);
+        self::assertSame([$limits[0], $limits[0], $limits[0]], $limits);
+    }
+
     private function factory(): AlertFactory
     {
         return new AlertFactory(new RequestStack(), self::settings(), new Scrubber(), dirname(__DIR__, 2));

@@ -6,6 +6,43 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-27
+
+### Upgrading
+
+- Nothing to do: no changes in the configuration, and the counts in `var/cache/` go on. Going back to 1.0 works too.
+- If your template replaces the whole HTML version, the new list of errors that were held back is only in the
+  plain-text version. The variables `heldErrors` and `otherHeldErrors` have it. A template that extends the default
+  one shows it without a change; its block is called `heldErrors`.
+- A mail server that needs more than 5 seconds (was 10) for one answer now counts as down.
+
+### Added
+
+- The next email names the errors that were held back, by the limits or a failure of the mail server, with class,
+  place and count.
+
+### Fixed
+
+- An exception that is answered with a 4xx, as API Platform does with a wrong number of a page, sends no email any
+  more. Another status than 500 is the one in the email.
+- A text that the mail server refuses only for now (4xx), or that the API of a mail service refuses, no longer stops
+  all emails for 10 minutes: the email is sent without the details, as after a refusal for good.
+- The memory limit is raised only once in a process, and once more for an error that ends it. An import or a worker
+  that logs many errors could go far beyond its limit.
+- The extension waits 5 seconds for each answer of the mail server instead of 10. The README says how long an email can
+  take in the worst case.
+
+### Security
+
+- Anyone could use up the emails of an hour with a few strange requests, and an error of the site itself was then only
+  counted. It is named now, however many others there are.
+- Masked as well: values in the output of `print_r()` and `var_dump()`, in fields of a form
+  (`login[password]=…`), in XML and in sentences such as `API key: …` or `The option "password" with
+  value "…"`, the row in PostgreSQL's "failing row contains", hashes of passwords, private keys and
+  webhooks of Slack.
+- A long message is no longer cut in the middle of a secret, which then was not recognized.
+- An email without the details has no path of the server for a file outside of the project.
+
 ## [1.0.1] - 2026-12-26
 
 ### Changed
@@ -37,6 +74,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `bin/console error-alerts:test` sends a test email and shows what is wrong with the setup, as does a
   notice on the dashboard.
 
-[Unreleased]: https://github.com/Vondry/bolt-error-alerts/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/Vondry/bolt-error-alerts/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/Vondry/bolt-error-alerts/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/Vondry/bolt-error-alerts/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/Vondry/bolt-error-alerts/releases/tag/v1.0.0

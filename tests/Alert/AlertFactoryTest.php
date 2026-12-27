@@ -233,6 +233,24 @@ final class AlertFactoryTest extends TestCase
         ], 'app')->toText());
     }
 
+    /**
+     * A long message is cut before the path of the project is removed, so more of it can be seen than expected.
+     */
+    public function testASecretIsNotCutInHalf(): void
+    {
+        $path = dirname(__DIR__, 2) . '/a ';
+        $paths = str_repeat($path, intdiv(4 * Scrubber::MAX_INPUT, mb_strlen($path, '8bit')) - 1);
+        $fill = str_repeat('-', 4 * Scrubber::MAX_INPUT - mb_strlen($paths, '8bit') - 11);
+
+        $text = $this->create('Uncaught', [
+            // The cut is after "jan.novak".
+            'exception' => new RuntimeException($paths . $fill . ' jan.novak@example.com' . str_repeat(' and more', 100)),
+        ])->message;
+
+        self::assertStringStartsWith('a a a ', $text);
+        self::assertStringNotContainsString('jan', $text);
+    }
+
     #[TestWith(["'bolt:add-user' jan hunter2", 'bolt:add-user'])]
     #[TestWith(['bolt:add-user jan hunter2', 'bolt:add-user'])]
     #[TestWith(['--env=prod bolt:add-user jan hunter2', 'bolt:add-user'])]
@@ -394,6 +412,73 @@ final class AlertFactoryTest extends TestCase
         self::assertStringStartsWith('RuntimeException in tests/', $this->create('Uncaught', [
             'exception' => new RuntimeException('CHEAP-PILLS'),
         ])->origin);
+    }
+
+    /**
+     * It names an error that was held back, and stands in the subject when the details are refused. The path
+     * of a server is nobody's business, and may hold the name of a user.
+     */
+    #[TestWith(['%s/src/Shop.php', 'src/Shop.php:5'])]
+    #[TestWith(['/home/jan/shared/Shop.php', 'Shop.php:5'])]
+    #[TestWith(['C:\\Users\\jan\\Shop.php', 'Shop.php:5'])]
+    #[TestWith(['phar:///home/jan/tool.phar/Shop.php', 'Shop.php:5'])]
+    #[TestWith(['/home/jan/packages/shop/vendor/acme/shop/src/Shop.php', 'vendor/acme/shop/src/Shop.php:5'])]
+    #[TestWith(['%s/src/Shop.php(12) : eval()\'d code', "src/Shop.php(12) : eval()'d code:5"])]
+    #[TestWith(['/home/jan/Shop.php(12) : eval()\'d code', "Shop.php(12) : eval()'d code:5"])]
+    public function testOriginHasNoPathOfTheServer(string $file, string $place): void
+    {
+        $exception = new class() extends RuntimeException {};
+        (new ReflectionProperty(Exception::class, 'file'))->setValue($exception, sprintf($file, dirname(__DIR__, 2)));
+        (new ReflectionProperty(Exception::class, 'line'))->setValue($exception, 5);
+        (new ReflectionProperty(Exception::class, 'trace'))->setValue($exception, []);
+
+        self::assertSame('RuntimeException@anonymous in ' . $place, $this->tryCreate($exception)?->origin);
+    }
+
+    /**
+     * Which of the errors that were held back is the one to look at.
+     */
+    public function testKnowsWhetherTheCodeOfTheSiteIsInvolved(): void
+    {
+        $alert = function (string ...$files): ?Alert {
+            $root = dirname(__DIR__, 2);
+            $exception = new RuntimeException();
+            $frames = array_map(static fn (string $file): array => [
+                'file' => $root . '/' . $file,
+                'line' => 7,
+                'function' => 'call',
+            ], array_values($files));
+            (new ReflectionProperty(Exception::class, 'file'))->setValue($exception, $root . '/' . $files[0]);
+            (new ReflectionProperty(Exception::class, 'line'))->setValue($exception, 5);
+            (new ReflectionProperty(Exception::class, 'trace'))->setValue($exception, array_slice($frames, 1));
+
+            return $this->tryCreate($exception);
+        };
+
+        $bolt = $alert('vendor/bolt/core/src/A.php', 'var/cache/prod/ContainerAbc/getA.php', 'vendor/symfony/http-kernel/HttpKernel.php', 'public/index.php');
+        self::assertFalse($bolt?->isOwn);
+        self::assertSame('RuntimeException in vendor/bolt/core/src/A.php:5', $bolt->origin);
+
+        $query = $alert('vendor/doctrine/dbal/src/Connection.php', 'vendor/doctrine/orm/src/Query.php', 'src/Shop.php', 'public/index.php');
+        self::assertTrue($query?->isOwn);
+        self::assertSame('RuntimeException in vendor/doctrine/dbal/src/Connection.php:5, called in src/Shop.php:7', $query->origin);
+
+        $theme = $alert('public/theme/base/page.twig', 'vendor/twig/twig/src/Template.php', 'src/Shop.php');
+        self::assertTrue($theme?->isOwn);
+        self::assertSame('RuntimeException in public/theme/base/page.twig:5', $theme->origin);
+
+        self::assertTrue($this->create('Broken')->isOwn, 'somebody chose to log it');
+    }
+
+    public function testOriginIsOneShortLine(): void
+    {
+        $exception = new RuntimeException();
+        (new ReflectionProperty(Exception::class, 'file'))->setValue($exception, dirname(__DIR__, 2) . "/src/A\nB/password=hunter2/" . str_repeat('long/', 100) . 'Shop.php');
+
+        $origin = (string) $this->tryCreate($exception)?->origin;
+
+        self::assertStringStartsWith('RuntimeException in src/A B/password=***', $origin);
+        self::assertLessThanOrEqual(160, mb_strlen($origin));
     }
 
     private static function deepException(int $depth): RuntimeException

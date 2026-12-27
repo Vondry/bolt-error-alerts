@@ -108,7 +108,7 @@ final readonly class EmailFactory
      *
      * @param non-empty-array<string, Alert> $alerts
      *
-     * @return array{name: string, host: string|null, subject: string, alerts: non-empty-list<Alert>, withDetails: bool, omitted: int, heldBack: int, nextEmailAt: DateTimeImmutable|null, repeatAfter: int, configFile: string}
+     * @return array{name: string, host: string|null, subject: string, alerts: non-empty-list<Alert>, withDetails: bool, omitted: int, heldBack: int, heldErrors: array<string, int>, otherHeldErrors: int, nextEmailAt: DateTimeImmutable|null, repeatAfter: int, configFile: string}
      */
     private function context(AlertsConfig $config, array $alerts, Admission $admission, bool $withDetails, int $omitted): array
     {
@@ -135,6 +135,8 @@ final readonly class EmailFactory
             'withDetails' => $withDetails,
             'omitted' => $omitted,
             'heldBack' => $admission->heldBack,
+            'heldErrors' => $admission->heldErrors,
+            'otherHeldErrors' => $admission->otherHeldErrors,
             'nextEmailAt' => $admission->limitedTo === null ? null : (new DateTimeImmutable())->setTimestamp($admission->limitedTo),
             'repeatAfter' => $config->repeatAfter,
             'configFile' => 'config/extensions/' . AlertsConfigLoader::CONFIG_BASENAME . '.yaml',
@@ -158,7 +160,7 @@ final readonly class EmailFactory
     }
 
     /**
-     * @param array{name: string, host: string|null, alerts: non-empty-list<Alert>, withDetails: bool, omitted: int, heldBack: int, nextEmailAt: DateTimeImmutable|null, repeatAfter: int, configFile: string, ...} $context
+     * @param array{name: string, host: string|null, alerts: non-empty-list<Alert>, withDetails: bool, omitted: int, heldBack: int, heldErrors: array<string, int>, otherHeldErrors: int, nextEmailAt: DateTimeImmutable|null, repeatAfter: int, configFile: string, ...} $context
      */
     private static function text(array $context): string
     {
@@ -174,6 +176,12 @@ final readonly class EmailFactory
         }
         if ($context['heldBack'] > 0) {
             $footer[] = sprintf('Held back since the last email, by the limits or a failure of the mail server: %s.', self::plural($context['heldBack'], 'email'));
+        }
+        foreach ($context['heldErrors'] as $name => $count) {
+            $footer[] = sprintf('- %s (%s)', $name, self::plural($count, 'time'));
+        }
+        if ($context['otherHeldErrors'] > 0) {
+            $footer[] = sprintf('- others (%s)', self::plural($context['otherHeldErrors'], 'time'));
         }
         $footer[] = sprintf('The full errors are in var/log/ on the server. The same error is not sent again for %s.', self::plural($context['repeatAfter'], 'minute'));
         $footer[] = sprintf('Sent by bolt-error-alerts, configured in %s.', $context['configFile']);
