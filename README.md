@@ -17,7 +17,7 @@ leave the server.
 - **Fast**: next to nothing happens in a request without an error. An email is sent at the end of the request, when
   PHP-FPM has already given the visitor the page
 - **No flood**: the same error once an hour, and at most 10 emails an hour, whatever happens. The next email says how
-  often the error happened in the meantime
+  often the error happened in the meantime, and names the errors that were held back
 - **Private**: no request data, cookies, headers, query strings, users or IP addresses. Passwords, tokens and email
   addresses in error messages are masked
 - **Works when Bolt doesn't**: with the database down, or with a mistake in `config/bolt/`
@@ -142,7 +142,8 @@ template: '@theme/emails/error.html.twig'
 ```
 
 It can extend the default one and change only a part. The blocks are `styles`, `preheader`, `header`, `alert` (once for
-each error) and `footer`, the colors `accent` and `accentInDarkMode`:
+each error), `heldErrors` (the list of errors that were held back) and `footer`, the colors `accent` and
+`accentInDarkMode`:
 
 ```twig
 {% extends '@bolt-error-alerts/email.html.twig' %}
@@ -167,6 +168,23 @@ uses up the memory or never ends, the next attempt after 10 minutes has the defa
 placeholders are filled in. For errors that a library throws, the code that called it counts too: your own, or else the
 first of another package. So one failed SQL query doesn't hide the others. A database that is down is one error.
 
+### Errors that were held back
+
+Bolt answers some strange requests with an error 500, and anyone can send them: a few of them can use up the emails of
+an hour. So the next email names every error that was held back in the meantime, by the limits or because an email
+failed:
+
+```
+Held back since the last email, by the limits or a failure of the mail server: 151 emails.
+- LogicException in src/Shop/Stock.php:12 (144 times)
+- QueryException in vendor/doctrine/orm/src/Query.php:77, called in src/Shop/Orders.php:31 (1 time)
+- TypeError in vendor/bolt/core/src/Utils/Sanitiser.php:68 (6 times)
+```
+
+The list has room for up to 30 of them. Those where the site's own code is involved come first, then those that happened
+most often; the rest is counted as "others". It has only the class and the place, no text that a visitor may have
+written. Your log files have the details.
+
 ## Your own alerts
 
 Log what needs attention as `critical`, with placeholders instead of variables in the message:
@@ -188,8 +206,10 @@ Only the message, its placeholders and the exception are sent, not the rest of t
 - **A mail server that is down.** The attempt is logged in PHP's error log, the dashboard shows a notice until an email
   goes out again, and the next attempt is at the earliest after 10 minutes. The visitors get the usual pages.
 - **Two errors at the same moment.** One email is sent at a time, so that a slow mail server can't keep all of PHP's
-  processes busy. An error during these seconds is only counted; it is in the log, and sent when it happens again. An
-  email has room for five different errors of one request and says how many more there were.
+  processes busy. The next email only names an error of these seconds; it is in the log, and sent when it happens
+  again. An email has room for five different errors of one request and says how many more there were.
+- **An error that was held back, until the next one.** The list of errors that were held back comes with the next email,
+  and that needs another error.
 - **Commands that fail quietly**: those that return an exit code without an exception. A command that never ends, such
   as `messenger:consume`, sends only when it stops.
 
@@ -198,14 +218,17 @@ Only the message, its placeholders and the exception are sent, not the rest of t
 - An email is made from a fixed list of facts: time, log channel, method, path, route, status, name of the command,
   exceptions and a stack trace without arguments. Nothing else is read from the request.
 - In messages and paths these are masked: user and password in a DSN or URL, query strings of URLs, values of anything
-  called password, token, secret, API key and the like (also as an option of a command), authorization headers, JSON Web
-  Tokens, UUIDs, long random strings such as the token of a password reset link, card numbers, the values in a
-  database's "duplicate entry" message, and email addresses. This is a safety net and no guarantee: names, phone numbers
-  and IP addresses in an exception message are sent. Don't put personal data there.
+  called password, token, secret, API key and the like (also as an option of a command, a field of a form, in XML and in
+  the output of `print_r()`), authorization headers, private keys, hashes of passwords, JSON Web Tokens, UUIDs, webhooks
+  of Slack, long random strings such as the token of a password reset link, card numbers, the values in a database's
+  "duplicate entry" message, the row in PostgreSQL's "failing row contains", and email addresses. This is a safety net
+  and no guarantee: names, phone numbers and IP addresses in an exception message are sent, and so is "wrong password
+  hunter2". Don't put personal data there.
 - Everything in the HTML version is escaped, and every message is one line without control characters. An error message
   can't add markup, email headers or made-up lines.
 - The recipients come only from the config file, never from a request.
-- A visitor can't keep an error secret with text that a spam filter refuses: the email is then sent without the details.
+- A visitor can't keep an error secret with text that a spam filter refuses, for good or for now: the email is then sent
+  without the details, once.
   This doesn't work with `failover(…)` or `roundrobin(…)` in `MAILER_DSN`, which don't say why a server refused it.
 - The notice on the dashboard says what to do, without paths of the server or content of the config file.
 - When it can't keep count of the emails (`var/cache/` is not writable), it sends none rather than a flood, and says so
@@ -225,15 +248,20 @@ Only the message, its placeholders and the exception are sent, not the rest of t
           id: Tomvondracek\ErrorAlerts\Log\AlertHandler
   ```
 - The counts are in `var/cache/<env>/error_alerts.<user id>.json`, one file per system user. After `cache:clear` they
-  start again, so an error that a deployment didn't fix is reported at once.
+  start again, so an error that a deployment didn't fix is reported at once. The file has hashes, times and counts, and
+  the class and place of errors that were held back.
 - Commit `config/services_bolt.yaml` together with `config/packages/extension_bolt-error-alerts.yaml`, if your project
   has them in git: the second needs the first.
 - Several servers behind a load balancer count for themselves, so each of them sends its own emails.
-- Without PHP-FPM (`mod_php`) the visitor of a broken page may wait for the mail server: up to about 20 seconds for an
-  answer that never comes. With PHP-FPM, only one PHP process does. No further recipient is tried after 10 seconds.
-- To report an error when the memory is used up, the extension raises the memory limit of that one request, if less than
-  32 MB are left. Without it, Symfony shows and logs nothing when many small objects fill the memory. If your server fixes
-  the limit (`php_admin_value[memory_limit]`), only an error about one big allocation is reported.
+- Without PHP-FPM (`mod_php`) the visitor of a broken page waits for the mail server; with PHP-FPM, only one PHP process
+  does. The extension waits 5 seconds for each answer, and starts nothing else (the next recipient, or the same one
+  without the details) after 10 seconds. So a mail server that doesn't answer costs up to about 15 seconds. There is no
+  limit for the whole email, because Symfony's mailer has none: an email needs 6 answers, or 12 with encryption and a
+  login, so a server that takes nearly 5 seconds for each of them can cost about a minute.
+- To report an error when the memory is used up, the extension raises the memory limit of that one process, if less than
+  32 MB are left: once for an error that is logged, and once more for the one that ends the process. Without it, Symfony
+  shows and logs nothing when many small objects fill the memory. If your server fixes the limit
+  (`php_admin_value[memory_limit]`), only an error about one big allocation is reported.
 - Everything else is as without the extension, also when an email can't be sent: the same pages, the same exit codes of
   commands, and every error, complete and unmasked, in your log files. The emails are only an addition, so the log is
   the place to look for the details. A test compares a site with and without the extension.
