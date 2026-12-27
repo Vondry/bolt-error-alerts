@@ -160,8 +160,12 @@ final class EmailFactoryTest extends TestCase
             $alerts['a' . $i] = $alert;
         }
         self::assertNotSame([], $alerts);
+        $held = [];
+        for ($i = 100; $i < 130; ++$i) {
+            $held[$i . str_repeat('path/', 31)] = 1_000_000;
+        }
 
-        self::assertLessThan(102 * 1024, mb_strlen((string) $this->create([], $alerts)->getHtmlBody(), '8bit'));
+        self::assertLessThan(102 * 1024, mb_strlen((string) $this->create([], $alerts, new Admission(heldBack: 5, heldErrors: $held))->getHtmlBody(), '8bit'));
     }
 
     public function testOwnTemplate(): void
@@ -201,6 +205,24 @@ final class EmailFactoryTest extends TestCase
         ]))->getHtmlBody();
 
         self::assertStringContainsString('Sent by bolt-error-alerts', $html);
+    }
+
+    public function testNamesWhatWasHeldBack(): void
+    {
+        $email = $this->create(admission: new Admission(heldBack: 3, heldErrors: [
+            'LogicException in src/<b>.php:5' => 2,
+            'TypeError in vendor/bolt/core/src/A.php:6' => 1,
+        ], otherHeldErrors: 7));
+
+        self::assertStringContainsString(
+            "mail server: 3 emails.\n- LogicException in src/<b>.php:5 (2 times)\n- TypeError in vendor/bolt/core/src/A.php:6 (1 time)\n- others (7 times)\n",
+            (string) $email->getTextBody()
+        );
+        self::assertStringContainsString(
+            'on the server: LogicException in src/<b>.php:5 (2 times) TypeError in vendor/bolt/core/src/A.php:6 (1 time) others (7 times)',
+            self::visibleText($email)
+        );
+        self::assertStringNotContainsString('others', (string) $this->create()->getTextBody() . $this->create()->getHtmlBody());
     }
 
     public function testSaysHowManyErrorsAreLeftOut(): void

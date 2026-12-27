@@ -24,6 +24,12 @@ final class RecordingMailer implements MailerInterface
     /** What the spam filter of the mail server refuses. */
     public ?string $forbidden = null;
 
+    /** How it does that; null: for good. */
+    public ?Throwable $refusal = null;
+
+    /** Emails that it was to send. */
+    public int $attempts = 0;
+
     /** Seconds that every email takes. */
     public int $seconds = 0;
 
@@ -43,6 +49,8 @@ final class RecordingMailer implements MailerInterface
     {
         $this->timeout = ini_get('default_socket_timeout');
         $this->timeLimit = ini_get('max_execution_time');
+        ++$this->attempts;
+        $this->clock?->sleep($this->seconds);
         if ($this->failure instanceof Throwable) {
             throw $this->failure;
         }
@@ -56,10 +64,9 @@ final class RecordingMailer implements MailerInterface
         }
 
         if ($this->forbidden !== null && str_contains($message->toString(), $this->forbidden)) {
-            throw new UnexpectedResponseException('554 spam', 554);
+            throw $this->refusal ?? new UnexpectedResponseException('554 spam', 554);
         }
 
-        $this->clock?->sleep($this->seconds);
         $this->emails[] = $message;
     }
 }

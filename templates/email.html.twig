@@ -16,6 +16,8 @@
     withDetails  false when the mail server refused the details: then an alert has only title and message
     omitted      errors of the same request that there was no room for
     heldBack     emails that were held back since the last one
+    heldErrors   the errors in them: class and place => how often, the most important first
+    otherHeldErrors  how often others were held back, which there was no room for
     nextEmailAt  date, when this is the last email of the hour, or null
     repeatAfter  minutes until the same error is sent again
     configFile   path of the config file
@@ -168,6 +170,21 @@ td.mono { font-family: Consolas, 'Courier New', monospace !important; }
 </td>
 </tr>
 {% endfor %}
+
+{% block heldErrors %}
+{% if heldErrors or otherHeldErrors > 0 %}
+{% from '@bolt-error-alerts/email.html.twig' import breakable %}
+<tr>
+<td class="pad text" style="padding: 8px 32px; font-family: {{ sans }}; font-size: 13px; line-height: 20px; color: #3f3f46; word-break: break-word; overflow-wrap: break-word;">
+<b>Not sent since the last email, see var/log/ on the server:</b><br>
+{% for name, count in heldErrors %}
+{{ breakable(name) }} ({{ count }} {{ count == 1 ? 'time' : 'times' }})<br>
+{% endfor %}
+{% if otherHeldErrors > 0 %}others ({{ otherHeldErrors }} {{ otherHeldErrors == 1 ? 'time' : 'times' }}){% endif %}
+</td>
+</tr>
+{% endif %}
+{% endblock %}
 
 <tr>
 <td class="pad soft" style="padding: 8px 32px 0; font-family: {{ sans }}; font-size: 12px; line-height: 20px; color: #52525b;">

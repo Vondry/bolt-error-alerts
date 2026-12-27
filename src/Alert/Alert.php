@@ -26,6 +26,8 @@ final class Alert
      * @param array<string, string>                                           $facts       label => value
      * @param list<array{class: string, message: string, location: string}> $causes      the previous exceptions
      * @param list<array{call: string, location: string}>                    $trace       the calls, last one first
+     * @param bool                                                            $isOwn       of the site itself: its code failed, called what failed or logged it
+     * @param bool                                                            $isUncaught  only the exception that the response will be about
      */
     public function __construct(
         public readonly string $fingerprint,
@@ -37,6 +39,8 @@ final class Alert
         public readonly array $facts = [],
         public readonly array $causes = [],
         public readonly array $trace = [],
+        public readonly bool $isOwn = true,
+        public bool $isUncaught = false,
     ) {
     }
 
@@ -81,6 +85,18 @@ final class Alert
     public function withoutDetails(): self
     {
         $alert = new self($this->fingerprint, $this->origin, $this->origin, $this->origin);
+        $alert->count = $this->count;
+        $alert->heldBack = $this->heldBack;
+
+        return $alert;
+    }
+
+    public function withStatus(int $status): self
+    {
+        $alert = new self($this->fingerprint, $this->title, $this->origin, $this->message, $this->class, $this->location, [
+            ...$this->facts,
+            'Status' => (string) $status,
+        ], $this->causes, $this->trace, $this->isOwn, $this->isUncaught);
         $alert->count = $this->count;
         $alert->heldBack = $this->heldBack;
 

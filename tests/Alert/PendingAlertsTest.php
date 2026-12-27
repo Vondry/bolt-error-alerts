@@ -55,6 +55,44 @@ final class PendingAlertsTest extends TestCase
         self::assertSame(1, $pending->takeOmitted());
     }
 
+    /**
+     * The same exception twice, but logged by the site as well: not only the visitor has made a mistake.
+     */
+    public function testOnlyWhatTheResponseIsAboutGoesWithA4xx(): void
+    {
+        foreach ([[true, false], [false, true]] as $order) {
+            $pending = new PendingAlerts();
+            foreach ($order as $isUncaught) {
+                $pending->add(new Alert('a', 'A', 'A', '', isUncaught: $isUncaught));
+            }
+            $pending->add(new Alert('b', 'B', 'B', '', isUncaught: true));
+            $pending->answered(400);
+
+            self::assertSame(['a'], array_keys($pending->drain()));
+        }
+    }
+
+    public function testTheStatusIsTheOneOfTheResponse(): void
+    {
+        $pending = new PendingAlerts();
+        $facts = [
+            'Status' => '500',
+            'Route' => 'shop',
+        ];
+        $pending->add(new Alert('a', 'A', 'A', '', facts: $facts, isUncaught: true));
+        $pending->add(new Alert('a', 'A', 'A', '', facts: $facts, isUncaught: true));
+        $pending->add(new Alert('b', 'B', 'B', '', facts: $facts));
+        $pending->answered(503);
+
+        $alerts = $pending->drain();
+        self::assertSame([
+            'Status' => '503',
+            'Route' => 'shop',
+        ], $alerts['a']->facts);
+        self::assertSame(2, $alerts['a']->count);
+        self::assertSame($facts, $alerts['b']->facts);
+    }
+
     public function testExceptionsDoNotReplaceEachOther(): void
     {
         $pending = new PendingAlerts();

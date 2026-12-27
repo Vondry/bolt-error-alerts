@@ -8,6 +8,7 @@ use Closure;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\DependencyInjection\Attribute\AutowireServiceClosure;
+use Symfony\Component\Mailer\Exception\HttpTransportException;
 use Symfony\Component\Mailer\Exception\TransportException;
 use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 use Symfony\Component\Mailer\Exception\UnexpectedResponseException;
@@ -28,10 +29,17 @@ use Tomvondracek\ErrorAlerts\Exception\InvalidConfigurationException;
 final readonly class AlertMailer
 {
     /**
-     * Seconds to wait for an answer of the mail server, instead of PHP's 60. After as many, no further
-     * recipient is tried: it keeps a PHP process busy.
+     * Seconds to wait for each answer of the mail server, instead of PHP's 60. An email needs 6 of them, or 12
+     * with encryption and a login. There is no limit for all of them: Symfony's transport has none, and
+     * PHP's doesn't count the time spent waiting.
      */
-    private const TIMEOUT = 10;
+    private const TIMEOUT = 5;
+
+    /**
+     * Seconds after which nothing else is tried, neither another recipient nor the same one without the
+     * details: it keeps a PHP process busy.
+     */
+    private const TIME_FOR_ATTEMPTS = 10;
 
     /**
      * The MAILER_DSN in the .env of a new project. It works where a mail server runs on the same machine.
@@ -104,19 +112,19 @@ final readonly class AlertMailer
         // Symfony's SMTP transport reads it when it connects.
         $timeout = ini_set('default_socket_timeout', (string) self::TIMEOUT);
 
-        $start = $this->clock->now()
-            ->getTimestamp();
+        $end = $this->clock->now()
+            ->getTimestamp() + self::TIME_FOR_ATTEMPTS;
         $sent = 0;
         $failures = [];
 
         try {
             foreach ($config->to as $recipient) {
                 try {
-                    if ($this->clock->now()->getTimestamp() - $start >= self::TIMEOUT) {
+                    if ($this->isOver($end)) {
                         throw new TransportException('Not tried, because the mail server is too slow.');
                     }
 
-                    $this->sendTo($recipient, $mailer, $email, $withoutDetails);
+                    $this->sendTo($recipient, $mailer, $email, $withoutDetails, $end);
                     ++$sent;
                 } catch (TransportExceptionInterface $exception) {
                     $failures[$recipient->getAddress()] = $exception;
@@ -144,19 +152,45 @@ final readonly class AlertMailer
     }
 
     /**
+     * Whether there was an answer that may be about this email. Also "try again later" (4xx): some spam
+     * filters say that, and it would be the same the next time.
+     */
+    private static function isAnswer(Throwable $exception): bool
+    {
+        if (! $exception instanceof HttpTransportException) {
+            return $exception instanceof UnexpectedResponseException;
+        }
+
+        try {
+            $status = $exception->getResponse()
+                ->getStatusCode();
+        } catch (Throwable) {
+            return false;
+        }
+
+        return $status >= 400 && $status < 500;
+    }
+
+    private function isOver(int $end): bool
+    {
+        return $this->clock->now()
+            ->getTimestamp() >= $end;
+    }
+
+    /**
      * An error message may hold what a visitor wrote, and so what a spam filter refuses. That must not be a
-     * way to keep an error secret.
+     * way to keep an error secret, nor to stop the emails about others.
      *
      * @param Closure(): Email $withoutDetails
      *
      * @throws TransportExceptionInterface
      */
-    private function sendTo(Address $recipient, MailerInterface $mailer, Email $email, Closure $withoutDetails): void
+    private function sendTo(Address $recipient, MailerInterface $mailer, Email $email, Closure $withoutDetails, int $end): void
     {
         try {
             $mailer->send((clone $email)->to($recipient));
         } catch (TransportExceptionInterface $exception) {
-            if (! self::isRefusal($exception)) {
+            if (! self::isAnswer($exception) || $this->isOver($end)) {
                 throw $exception;
             }
 

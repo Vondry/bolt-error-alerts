@@ -4,12 +4,18 @@ declare(strict_types=1);
 
 namespace Tomvondracek\ErrorAlerts\Tests\Delivery;
 
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Clock\MockClock;
+use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\Response\MockResponse;
+use Symfony\Component\Mailer\Exception\HttpTransportException;
 use Symfony\Component\Mailer\Exception\TransportException;
 use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
+use Symfony\Component\Mailer\Exception\UnexpectedResponseException;
 use Symfony\Component\Mime\Address;
 use Symfony\Component\Mime\Email;
+use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface as HttpClientException;
 use Tomvondracek\ErrorAlerts\Alert\Alert;
 use Tomvondracek\ErrorAlerts\AlertsConfig;
 use Tomvondracek\ErrorAlerts\Delivery\Admission;
@@ -130,6 +136,86 @@ final class AlertMailerTest extends TestCase
     }
 
     /**
+     * Some spam filters say "try again later", and the servers behind an API have a way of their own.
+     */
+    #[TestWith([451])]
+    #[TestWith([null])]
+    public function testDetailsThatAreRefusedForNowAreLeftOutToo(?int $code): void
+    {
+        $mailer = new RecordingMailer();
+        $mailer->forbidden = 'CHEAP-PILLS';
+        $mailer->refusal = $code === null ? self::answerOfAnApi(400) : new UnexpectedResponseException('451 spam', $code);
+
+        try {
+            $failures = $this->sendPills($mailer);
+        } catch (TransportExceptionInterface $exception) {
+            self::fail('It was not sent without the details: ' . $exception->getMessage());
+        }
+
+        self::assertSame([], $failures);
+        self::assertCount(1, $mailer->emails);
+        self::assertSame('[Bolt Error for Bolt site]: Log message in shop.CRITICAL', $mailer->emails[0]->getSubject());
+        self::assertSame(2, $mailer->attempts);
+    }
+
+    /**
+     * Every attempt keeps a PHP process busy.
+     */
+    public function testThereIsOnlyOneMoreAttempt(): void
+    {
+        foreach ([new UnexpectedResponseException('451 later', 451), self::answerOfAnApi(429)] as $refusal) {
+            $mailer = new RecordingMailer();
+            $mailer->failure = $refusal;
+
+            try {
+                $this->sendPills($mailer);
+                self::fail('Nobody got it.');
+            } catch (TransportExceptionInterface $exception) {
+                self::assertSame($refusal, $exception);
+            }
+
+            self::assertSame(2, $mailer->attempts);
+        }
+    }
+
+    /**
+     * Without an answer, or with one that isn't about this email, the next attempt would not go better.
+     */
+    public function testNoOtherAttemptWithoutAnAnswer(): void
+    {
+        foreach ([new TransportException('Timeout'), self::answerOfAnApi(null), self::answerOfAnApi(502)] as $failure) {
+            $mailer = new RecordingMailer($failure);
+
+            try {
+                $this->sendPills($mailer);
+                self::fail('Nobody got it.');
+            } catch (TransportExceptionInterface) {
+            }
+
+            self::assertSame(1, $mailer->attempts, $failure->getMessage());
+        }
+    }
+
+    /**
+     * It took ten seconds to refuse the details.
+     */
+    public function testNoOtherAttemptWhenTheTimeIsOver(): void
+    {
+        $mailer = new RecordingMailer(clock: $this->clock);
+        $mailer->forbidden = 'CHEAP-PILLS';
+        $mailer->seconds = 10;
+
+        try {
+            $this->sendPills($mailer);
+            self::fail('Nobody got it.');
+        } catch (UnexpectedResponseException $exception) {
+            self::assertSame(554, $exception->getCode());
+        }
+
+        self::assertSame(1, $mailer->attempts);
+    }
+
+    /**
      * It keeps a PHP process busy.
      */
     public function testASlowMailServerGetsNoFurtherEmails(): void
@@ -211,8 +297,43 @@ final class AlertMailerTest extends TestCase
         } catch (TransportException) {
         }
 
-        self::assertSame('10', $mailer->timeout);
+        self::assertSame('5', $mailer->timeout);
         self::assertSame('33', ini_set('default_socket_timeout', $before));
+    }
+
+    /**
+     * @return array<string, TransportExceptionInterface>
+     */
+    private function sendPills(RecordingMailer $mailer): array
+    {
+        return (new AlertMailer(static fn (): RecordingMailer => $mailer, self::emails(), $this->clock))->send(AlertsConfig::fromArray([
+            'to' => 'admin@example.com',
+            'from' => 'site@example.com',
+        ]), [
+            'a' => new Alert('a', 'Order CHEAP-PILLS is lost', 'Log message in shop.CRITICAL', 'Order CHEAP-PILLS is lost'),
+        ], new Admission());
+    }
+
+    /**
+     * As from the transports for the APIs of SendGrid, Mailgun and others.
+     *
+     * @param int|null $status null: it could not be reached
+     */
+    private static function answerOfAnApi(?int $status): HttpTransportException
+    {
+        $response = (new MockHttpClient(new MockResponse('{}', $status === null ? [
+            'error' => 'Timeout',
+        ] : [
+            'http_code' => $status,
+        ])))->request('POST', 'https://api.example.com/');
+
+        try {
+            $response->getStatusCode();
+        } catch (HttpClientException $exception) {
+            return new HttpTransportException('Could not reach the remote server.', $response, 0, $exception);
+        }
+
+        return new HttpTransportException('Unable to send an email', $response);
     }
 
     /**

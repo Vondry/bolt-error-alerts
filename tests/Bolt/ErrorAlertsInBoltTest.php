@@ -161,6 +161,41 @@ final class ErrorAlertsInBoltTest extends TestCase
         self::assertSame([], $this->emails());
     }
 
+    /**
+     * The status is known only when the exception has been logged already. API Platform answers a wrong number
+     * of a page like that.
+     */
+    public function testAnExceptionThatIsAnsweredWithA4xx(): void
+    {
+        self::assertSame(Response::HTTP_BAD_REQUEST, $this->request('/fail/bad-input')->getStatusCode());
+        self::assertSame([], $this->emails());
+
+        // What the site itself logs in such a request still counts.
+        self::assertSame(Response::HTTP_BAD_REQUEST, $this->request('/fail/bad-input-and-log')->getStatusCode());
+        $text = (string) $this->email()
+            ->getTextBody();
+        self::assertStringContainsString('Order 1 was paid but not saved', $text);
+        self::assertStringNotContainsString('The number of the page', $text);
+    }
+
+    public function testTheStatusIsTheOneOfTheAnswer(): void
+    {
+        self::assertSame(Response::HTTP_SERVICE_UNAVAILABLE, $this->request('/fail/busy')->getStatusCode());
+
+        self::assertStringContainsString("Status:  503\n", (string) $this->email()->getTextBody());
+        self::assertStringContainsString('503', strip_tags((string) $this->email()->getHtmlBody()));
+    }
+
+    /**
+     * An error in a part of a page is not what the 404 is about.
+     */
+    public function testAnErrorInAPartOfAPageThatIsNotFound(): void
+    {
+        self::assertSame(Response::HTTP_NOT_FOUND, $this->request('/fail/part')->getStatusCode());
+
+        self::assertStringContainsString('LogicException: Outside', (string) $this->email()->getTextBody());
+    }
+
     public function testMaintenanceModeIsNoError(): void
     {
         $this->editBoltConfig('maintenance_mode: false', 'maintenance_mode: true');
@@ -320,6 +355,7 @@ final class ErrorAlertsInBoltTest extends TestCase
             ['/fail/cause'],
             ['/fail/log'],
             ['/fail/unavailable'],
+            ['/fail/bad-input'],
             ['/fail/forbidden'],
             ['/no/such/page'],
             ['/fail/exit'],

@@ -8,6 +8,7 @@ use Closure;
 use Symfony\Component\Console\ConsoleEvents;
 use Symfony\Component\DependencyInjection\Attribute\AutowireServiceClosure;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
+use Symfony\Component\HttpKernel\Event\TerminateEvent;
 use Symfony\Component\HttpKernel\KernelEvents;
 use Throwable;
 use Tomvondracek\ErrorAlerts\Alert\PendingAlerts;
@@ -35,9 +36,15 @@ final readonly class SendAlertsSubscriber implements EventSubscriberInterface
 
     /**
      * Whatever goes wrong ends here: the site must not notice.
+     *
+     * @param object|null $event of the end; null: there was none
      */
-    public function send(): void
+    public function send(?object $event = null): void
     {
+        if ($event instanceof TerminateEvent) {
+            $this->pending->answered($event->getResponse()->getStatusCode());
+        }
+
         if ($this->pending->isEmpty()) {
             return;
         }

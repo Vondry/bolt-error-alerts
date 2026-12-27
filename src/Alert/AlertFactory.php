@@ -25,6 +25,7 @@ final readonly class AlertFactory
 {
     private const MAX_FRAMES = 15;
     private const MAX_CAUSES = 3;
+    private const MAX_ORIGIN = 160;
 
     public function __construct(
         private RequestStack $requestStack,
@@ -75,18 +76,34 @@ final readonly class AlertFactory
 
         $shortClass = $position === false ? $class : mb_substr($class, $position + 1);
         $message = $this->message($exception);
+        $own = $this->ownPlace($exception);
 
         return new Alert(
             self::fingerprint($exception::class, $this->location($exception), $this->caller($exception)),
             mb_strimwidth($shortClass . ': ' . $message, 0, 120, '…'),
-            sprintf('%s in %s', $shortClass, $this->location($exception)),
+            $this->origin($shortClass, $exception, $own),
             $message,
             $class,
             $this->location($exception),
             $this->facts($record, $exception),
             $causes,
-            $this->trace($exception)
+            $this->trace($exception),
+            $own !== null,
+            $this->isUncaught($record)
         );
+    }
+
+    /**
+     * Whether Symfony logged it as what ended this request. The response is about that one, but not about an
+     * exception in a part of the page.
+     */
+    private function isUncaught(LogRecord $record): bool
+    {
+        $request = $this->requestStack->getMainRequest();
+
+        return $request !== null
+            && $request === $this->requestStack->getCurrentRequest()
+            && str_starts_with($record->message, 'Uncaught PHP Exception ');
     }
 
     private function isExpected(LogRecord $record, Throwable $exception): bool
@@ -209,8 +226,7 @@ final readonly class AlertFactory
         $library = '';
         foreach ($exception->getTrace() as $frame) {
             $file = $this->relative($frame['file'] ?? '');
-            // Every request and command comes from there.
-            if ($file === '' || in_array(basename($file), ['index.php', 'console', 'autoload_runtime.php'], true)) {
+            if ($file === '' || self::isEntryPoint($file)) {
                 continue;
             }
 
@@ -229,6 +245,60 @@ final readonly class AlertFactory
     }
 
     /**
+     * Where the code of the site itself failed, or called what failed. Null when it was not involved: an error
+     * that anyone can cause in Bolt, for example.
+     */
+    private function ownPlace(Throwable $exception): ?string
+    {
+        $frames = [[
+            'file' => $exception->getFile(),
+            'line' => $exception->getLine(),
+        ], ...$exception->getTrace()];
+        foreach ($frames as $frame) {
+            $file = $this->relative($frame['file'] ?? '');
+            if ($file !== '' && ! self::isEntryPoint($file) && self::vendor($file) === null && preg_match('~(?:^|[/\\\\])var[/\\\\]cache[/\\\\]~', $file) !== 1) {
+                return $file . ':' . ($frame['line'] ?? 0);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Every request and command comes from there.
+     */
+    private static function isEntryPoint(string $file): bool
+    {
+        return in_array(basename($file), ['index.php', 'console', 'autoload_runtime.php'], true);
+    }
+
+    /**
+     * One short line with the class and the place, and nothing that a visitor may have written.
+     */
+    private function origin(string $class, Throwable $exception, ?string $own): string
+    {
+        $location = $this->location($exception);
+        $origin = sprintf('%s in %s', $class, self::withoutRoot($location));
+        if ($own !== null && $own !== $location) {
+            $origin .= ', called in ' . self::withoutRoot($own);
+        }
+
+        return $this->scrub($origin, self::MAX_ORIGIN);
+    }
+
+    /**
+     * Without the directories of the server, for a file outside of the project.
+     */
+    private static function withoutRoot(string $place): string
+    {
+        if (preg_match('~^(?:[a-z]:|[a-z]+:/)?[/\\\\]~i', $place) !== 1) {
+            return $place;
+        }
+
+        return preg_match('~[/\\\\](vendor[/\\\\](?!.*[/\\\\]vendor[/\\\\]).+|[^/\\\\]*)$~s', $place, $matches) === 1 ? $matches[1] : '';
+    }
+
+    /**
      * `doctrine` for vendor/doctrine/dbal/…; null for the site's own files.
      */
     private static function vendor(string $file): ?string
@@ -244,7 +314,7 @@ final readonly class AlertFactory
     private function scrub(string $text, int $maxLength = 1000): string
     {
         // More would be cut anyway, and a message can have many megabytes.
-        return $this->scrubber->scrub($this->relative(mb_strcut($text, 0, 4 * Scrubber::MAX_INPUT)), $maxLength);
+        return $this->scrubber->scrub($this->relative(Scrubber::shorten($text)), $maxLength);
     }
 
     /**

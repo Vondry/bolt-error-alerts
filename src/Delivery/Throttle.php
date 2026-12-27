@@ -8,6 +8,7 @@ use Closure;
 use Psr\Clock\ClockInterface;
 use RuntimeException;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
+use Tomvondracek\ErrorAlerts\Alert\Alert;
 
 /**
  * Keeps a broken page with a thousand visitors, or somebody who found a way to cause errors, from
@@ -31,7 +32,8 @@ final readonly class Throttle
     private const DAY = 86400;
 
     /**
-     * Bytes of the file, enough for MAX_ERRORS and the emails of an hour.
+     * Bytes of the file, enough for MAX_ERRORS and the emails of an hour. The names of errors that were held
+     * back get what is left.
      */
     private const SIZE = 8192;
 
@@ -55,12 +57,13 @@ final readonly class Throttle
      *
      * @param array<string, int> $occurrences fingerprint => how often it happened in this request
      * @param int                $repeatAfter minutes
+     * @param array<string, Alert> $alerts    by fingerprint: the next email names those that are held back
      *
      * @throws RuntimeException when the state can't be kept. Without it, nothing would limit the emails.
      */
-    public function admit(array $occurrences, int $repeatAfter, int $maxPerHour): Admission
+    public function admit(array $occurrences, int $repeatAfter, int $maxPerHour, array $alerts = []): Admission
     {
-        return $this->update(static function (ThrottleState $state, int $now) use ($occurrences, $repeatAfter, $maxPerHour): Admission {
+        return $this->update(static function (ThrottleState $state, int $now) use ($occurrences, $repeatAfter, $maxPerHour, $alerts): Admission {
             $isPaused = self::isPaused($state, $now);
             $isAfterCrash = $state->sending !== [] && ! $isPaused;
             if ($isAfterCrash) {
@@ -85,6 +88,9 @@ final readonly class Throttle
                 ++$state->heldBack;
                 foreach (array_keys($due) as $fingerprint) {
                     self::remember($state, $fingerprint, $occurrences[$fingerprint], $now);
+                    if (isset($alerts[$fingerprint])) {
+                        $state->hold($alerts[$fingerprint]->origin, $occurrences[$fingerprint], (int) $alerts[$fingerprint]->isOwn);
+                    }
                 }
 
                 return new Admission();
@@ -94,6 +100,10 @@ final readonly class Throttle
             $state->pausedUntil = $now + self::PAUSE;
             foreach ($due as $fingerprint => $heldBack) {
                 $state->sending[$fingerprint] = $heldBack + $occurrences[$fingerprint];
+                if (isset($alerts[$fingerprint])) {
+                    $name = $alerts[$fingerprint]->origin;
+                    $state->sendingNames[$name] = [($state->sendingNames[$name][0] ?? 0) + $occurrences[$fingerprint], (int) $alerts[$fingerprint]->isOwn];
+                }
                 // To the end: the first ones are forgotten first.
                 unset($state->errors[$fingerprint]);
                 $state->errors[$fingerprint] = [$now, 0];
@@ -104,7 +114,9 @@ final readonly class Throttle
                 $due,
                 $state->heldBack,
                 count($state->sent) >= $maxPerHour ? $state->sent[0] + self::HOUR : null,
-                $isAfterCrash
+                $isAfterCrash,
+                array_map(static fn (array $error): int => $error[0], $state->held),
+                $state->heldOthers
             );
         });
     }
@@ -118,7 +130,15 @@ final readonly class Throttle
     {
         $this->update(static function (ThrottleState $state) use ($admission): void {
             $state->sending = [];
+            $state->sendingNames = [];
             $state->heldBack = max(0, $state->heldBack - $admission->heldBack);
+            // Not those that were held back in the meantime.
+            foreach ($admission->heldErrors as $name => $count) {
+                if (isset($state->held[$name]) && ($state->held[$name][0] -= $count) <= 0) {
+                    unset($state->held[$name]);
+                }
+            }
+            $state->heldOthers = max(0, $state->heldOthers - $admission->otherHeldErrors);
             $state->pausedUntil = 0;
             $state->failedAt = 0;
         });
@@ -146,6 +166,7 @@ final readonly class Throttle
                 $state->errors[$fingerprint] = [$now, ($state->errors[$fingerprint][1] ?? 0) + $count];
             }
             $state->sending = [];
+            self::holdNamesOfSending($state);
             $state->pausedUntil = 0;
             $state->failedAt = $now;
             ++$state->heldBack;
@@ -179,8 +200,21 @@ final readonly class Throttle
         }
 
         $state->sending = [];
+        self::holdNamesOfSending($state);
         $state->failedAt = $now;
         ++$state->heldBack;
+    }
+
+    /**
+     * Nobody got the email with them, so the next one names them.
+     */
+    private static function holdNamesOfSending(ThrottleState $state): void
+    {
+        foreach ($state->sendingNames as $name => [$count, $isOwn]) {
+            $state->hold($name, $count, $isOwn);
+        }
+
+        $state->sendingNames = [];
     }
 
     /**
@@ -243,7 +277,7 @@ final readonly class Throttle
             $result = $change($state, $this->clock->now()->getTimestamp());
 
             rewind($file);
-            $written = @fwrite($file, str_pad($state->toJson(), self::SIZE));
+            $written = @fwrite($file, str_pad($state->toJson(self::SIZE), self::SIZE));
             // The rest of a longer file would make it unreadable, and so lift every limit.
             if ($written !== self::SIZE || ! fflush($file) || ! ftruncate($file, self::SIZE)) {
                 throw $this->failure('write');

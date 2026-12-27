@@ -129,6 +129,8 @@ final class EmailInDockerTest extends TestCase
             '/bolt/login' => 200,
             '/no-such-page' => 404,
             '/shop/order' => 405,
+            // An exception that API Platform answers.
+            '/api/contents?page=-1' => 400,
         ] as $path => $status) {
             self::assertSame($status, $this->visit($path)[0], $path);
         }

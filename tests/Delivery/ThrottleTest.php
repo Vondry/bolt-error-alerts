@@ -9,6 +9,7 @@ use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Filesystem\Filesystem;
+use Tomvondracek\ErrorAlerts\Alert\Alert;
 use Tomvondracek\ErrorAlerts\Delivery\Admission;
 use Tomvondracek\ErrorAlerts\Delivery\Throttle;
 
@@ -417,10 +418,137 @@ final class ThrottleTest extends TestCase
         ])->due, 'the last ones are remembered');
     }
 
+    /**
+     * Written by version 1.0, before an update.
+     */
+    public function testAFileWithoutNames(): void
+    {
+        $now = $this->clock->now()
+            ->getTimestamp();
+        file_put_contents($this->throttle->file(), sprintf('%-8192s', sprintf('{"sent":[%1$d],"errors":{"a":[%1$d,3],"b":[0,2]},"held_back":2,"paused_until":0,"failed_at":0,"sending":[]}', $now)));
+
+        self::assertEquals(new Admission([
+            'b' => 2,
+        ], 2, $now + 3600), $this->throttle->admit([
+            'a' => 1,
+            'b' => 1,
+        ], 60, 2, $this->alerts('a', 'b')), 'the limits go on');
+    }
+
+    /**
+     * And after going back to it: the same size, and nothing but what it knows where it looks.
+     */
+    public function testVersion10CanReadTheFile(): void
+    {
+        $this->admit([
+            'first' => 1,
+        ], maxPerHour: 1);
+        for ($i = 0; $i < 60; ++$i) {
+            $this->throttle->admit([
+                'e' . $i => 1,
+            ], 60, 1, $this->alerts('e' . $i));
+        }
+        $this->clock->modify('+1 hour');
+        $this->throttle->admit([
+            'last' => 1,
+        ], 60, 1, $this->alerts('last'));
+
+        clearstatcache();
+        self::assertSame(8192, filesize($this->throttle->file()));
+        $state = json_decode((string) file_get_contents($this->throttle->file()), true);
+        self::assertIsArray($state);
+        self::assertIsArray($state['errors']);
+        self::assertCount(62, $state['errors']);
+        foreach ($state['errors'] as $error) {
+            self::assertIsArray($error);
+            self::assertSame(['integer', 'integer'], array_map(gettype(...), $error));
+        }
+        self::assertSame([
+            'last' => 1,
+        ], $state['sending']);
+        self::assertSame(60, $state['held_back']);
+    }
+
+    /**
+     * The limits are more important than names, however long those are.
+     */
+    public function testTheNamesLeaveRoomForTheLimits(): void
+    {
+        $this->admit([
+            'first' => 1,
+        ], maxPerHour: 1);
+        for ($i = 0; $i < 99; ++$i) {
+            $fingerprint = 'e' . mb_substr(hash('xxh128', (string) $i), 0, 15);
+            $this->throttle->admit([
+                $fingerprint => 1_000_000,
+            ], 60, 1, [
+                $fingerprint => new Alert($fingerprint, '', $i . str_repeat('ž', 155), ''),
+            ]);
+        }
+        clearstatcache();
+        self::assertSame(8192, filesize($this->throttle->file()));
+
+        $this->clock->modify('+1 hour');
+        $admission = $this->throttle->admit([
+            'e' . mb_substr(hash('xxh128', '98'), 0, 15) => 1,
+        ], 60, 1);
+        self::assertSame([1_000_000], array_values($admission->due));
+        self::assertNotSame([], $admission->heldErrors);
+        self::assertSame(99_000_000, array_sum($admission->heldErrors) + $admission->otherHeldErrors);
+    }
+
+    /**
+     * The email was already written, so it can't name them.
+     */
+    public function testErrorsThatAreHeldBackDuringAnEmailAreForTheNextOne(): void
+    {
+        $this->throttle->admit([
+            'a' => 1,
+        ], 60, 10, $this->alerts('a'));
+        $this->throttle->failed();
+        $this->clock->modify('+10 minutes');
+
+        $admission = $this->throttle->admit([
+            'b' => 1,
+        ], 60, 10, $this->alerts('b'));
+        self::assertSame([
+            'Error a' => 1,
+        ], $admission->heldErrors);
+        $this->throttle->admit([
+            'a' => 1,
+            'c' => 2,
+        ], 60, 10, $this->alerts('a', 'c'));
+        // `error-alerts:test`, meanwhile.
+        $this->throttle->succeeded();
+        $this->throttle->succeeded($admission);
+
+        self::assertSame([
+            'Error c' => 2,
+            'Error a' => 1,
+        ], $this->throttle->admit([
+            'd' => 1,
+        ], 60, 10)->heldErrors);
+    }
+
+    public function testAProcessThatDiedLeavesTheNamesOfItsErrors(): void
+    {
+        $this->throttle->admit([
+            'a' => 1,
+        ], 60, 10, $this->alerts('a'));
+        $this->clock->modify('+10 minutes');
+
+        self::assertSame([
+            'Error a' => 1,
+        ], $this->throttle->admit([
+            'b' => 1,
+        ], 60, 10)->heldErrors);
+    }
+
     #[TestWith([''])]
     #[TestWith(['{"sent": [17'])]
     #[TestWith(['[]'])]
     #[TestWith(['{"sent": 5, "errors": {"a": 1, "b": [1], "c": ["x", 1]}, "held_back": "x", "paused_until": null}'])]
+    #[TestWith(['{"held": {"a": 1, "b": ["x", 1]}, "held_others": "x", "sending_names": 5}'])]
     public function testADamagedFileIsLikeANewOne(string $content): void
     {
         file_put_contents($this->throttle->file(), $content);
@@ -476,6 +604,14 @@ final class ThrottleTest extends TestCase
 
             return (int) $output;
         }, $outputs)));
+    }
+
+    /**
+     * @return array<string, Alert>
+     */
+    private function alerts(string ...$fingerprints): array
+    {
+        return array_map(static fn (string $fingerprint): Alert => new Alert($fingerprint, 'Title', 'Error ' . $fingerprint, 'Message'), array_combine($fingerprints, $fingerprints));
     }
 
     /**

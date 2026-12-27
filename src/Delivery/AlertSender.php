@@ -42,7 +42,7 @@ final readonly class AlertSender
         }
 
         $occurrences = array_map(static fn (Alert $alert): int => $alert->count, $alerts);
-        $admission = $this->throttle->admit($occurrences, $config->repeatAfter, $config->maxPerHour);
+        $admission = $this->throttle->admit($occurrences, $config->repeatAfter, $config->maxPerHour, $alerts);
         $due = array_intersect_key($alerts, $admission->due);
         if ($due === []) {
             return;
