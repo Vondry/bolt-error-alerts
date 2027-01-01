@@ -6,6 +6,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.1] - 2027-01-01
+
+### Changed
+
+- On Symfony 7, `symfony/http-foundation` `^7.4.28` is required. Symfony 6.4 requirements are
+  unchanged.
+
+### Development
+
+- Temporarily ignored the two `api-platform/core` advisories (`PKSA-y368-ctxy-f5hd`,
+  `PKSA-18x2-3py2-6t3d`) already fixed in 4.3.24 (`api-platform/core#9107`) while their metadata
+  still lists `<4.4.13`, including in the Docker test site.
+- Development dependencies updated: Bolt Core 6.1.11, PHPUnit 12.5.52, ECS 13.4.2 and Rector 2.9.8
+  (applied `StringClassNameToClassConstantRector` updates).
+- Left more room in the memory-limit test for the steps in which PHP allocates memory.
+
 ## [1.1.0] - 2026-12-27
 
 ### Upgrading
@@ -74,7 +90,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `bin/console error-alerts:test` sends a test email and shows what is wrong with the setup, as does a
   notice on the dashboard.
 
-[Unreleased]: https://github.com/Vondry/bolt-error-alerts/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/Vondry/bolt-error-alerts/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/Vondry/bolt-error-alerts/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/Vondry/bolt-error-alerts/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/Vondry/bolt-error-alerts/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/Vondry/bolt-error-alerts/releases/tag/v1.0.0
