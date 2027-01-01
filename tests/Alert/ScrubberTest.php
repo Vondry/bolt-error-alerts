@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tomvondracek\ErrorAlerts\Tests\Alert;
 
+use Bolt\Entity\User;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
@@ -104,7 +105,7 @@ final class ScrubberTest extends TestCase
     #[TestWith(['Environment variable not found: "API_KEY".'])]
     #[TestWith(['The required options "password", "token" are missing.'])]
     #[TestWith(['The option "token" with value null is expected to be of type "string", but is of type "null".'])]
-    #[TestWith(['Neither the property "password" nor one of the methods "password()", "getpassword()" or "__call()" exist and have public access in class "Bolt\Entity\User" in "page.twig" at line 3.'])]
+    #[TestWith(['Neither the property "password" nor one of the methods "password()", "getpassword()" or "__call()" exist and have public access in class "' . User::class . '" in "page.twig" at line 3.'])]
     #[TestWith(['Some mandatory parameters are missing ("token") to generate a URL for route "bolt_reset_password".'])]
     #[TestWith(['No route found for "GET https://example.com/api/key": Method Not Allowed (Allow: POST)'])]
     #[TestWith(['App\Login::check(): Argument #1 ($password) must be of type string, null given, called in src/Login.php on line 5'])]

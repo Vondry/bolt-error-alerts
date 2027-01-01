@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tomvondracek\ErrorAlerts\Alert;
 
+use Symfony\Component\HttpKernel\HttpKernel;
+
 /**
  * One error, already as the texts that are sent: it holds no exception or request, which could keep a lot
  * of memory or carry something that must not be sent. Email templates get it as it is.
@@ -75,7 +77,7 @@ final class Alert
                     'location' => 'src/Example/OrderController.php:31',
                 ],
                 [
-                    'call' => 'Symfony\Component\HttpKernel\HttpKernel->handleRaw()',
+                    'call' => HttpKernel::class . '->handleRaw()',
                     'location' => 'vendor/symfony/http-kernel/HttpKernel.php:181',
                 ],
             ]

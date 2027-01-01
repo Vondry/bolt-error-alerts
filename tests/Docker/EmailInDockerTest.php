@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tomvondracek\ErrorAlerts\Tests\Docker;
 
+use App\Payment\Gateway;
 use App\Payment\GatewayException;
 use PHPUnit\Framework\TestCase;
 
@@ -79,7 +80,7 @@ final class EmailInDockerTest extends TestCase
             );
 
             $html = (string) preg_replace('~\s+~', ' ', html_entity_decode(strip_tags($email->html)));
-            foreach (['Docker shop', GatewayException::class, 'Payment of ***@*** failed', 'POST /shop/order', 'Connection timed out', 'src/Controller/ShopController.php:', 'App\Payment\Gateway->charge()'] as $expected) {
+            foreach (['Docker shop', GatewayException::class, 'Payment of ***@*** failed', 'POST /shop/order', 'Connection timed out', 'src/Controller/ShopController.php:', Gateway::class . '->charge()'] as $expected) {
                 self::assertStringContainsString($expected, $html);
             }
 
