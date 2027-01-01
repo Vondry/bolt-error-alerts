@@ -15,7 +15,10 @@ ENV COMPOSER_ALLOW_SUPERUSER=1 APP_ENV=prod APP_DEBUG=0
 
 # COMPOSER_AUTH: CI has a token for GitHub, which limits anonymous downloads. It doesn't get into the image.
 RUN --mount=type=secret,id=composer_auth,env=COMPOSER_AUTH \
-    composer create-project --no-dev --no-interaction --no-progress bolt/project /site
+    composer create-project --no-dev --no-install --no-interaction --no-progress bolt/project /site \
+    && cd /site \
+    && composer config --json policy.advisories.ignore-id '{"PKSA-y368-ctxy-f5hd":{"on-audit":false,"reason":"Fixed in api-platform/core 4.3.24 (api-platform/core#9107), advisory still lists <4.4.13."},"PKSA-18x2-3py2-6t3d":{"on-audit":false,"reason":"Fixed in api-platform/core 4.3.24 (api-platform/core#9107), advisory still lists <4.4.13."}}' \
+    && composer install --no-dev --no-interaction --no-progress
 WORKDIR /site
 
 COPY . /extension
